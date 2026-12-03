@@ -13,7 +13,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     OPAMYES=1 \
     OPAMROOT=/opt/opam \
     VENV_DIR=/opt/venv \
-    OPAMJOBS=4
+    OPAMJOBS=4 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1
 
 # --- System deps (OCaml tooling comes from OPAM) ---
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     clang graphviz \
     autoconf \
     libgtksourceview-3.0-dev \
-    file \
+    file tini \
   && rm -rf /var/lib/apt/lists/*
 
 # --- Versioned Cppcheck build (upstream ships Windows binaries only) ---
@@ -160,9 +162,9 @@ RUN if [ -f requirements.txt ]; then "$VENV_DIR/bin/pip" install -r requirements
 COPY . /workspace
 
 # --- cppcheck MISRA rules ---
-RUN mkdir -p /root/.config/cppcheck \
+RUN mkdir -p /home/spec2code/.config/cppcheck \
  && if [ -f /workspace/src/spec2code/pipeline_modules/critics/misra_rules_2012.txt ]; then \
-      cp /workspace/src/spec2code/pipeline_modules/critics/misra_rules_2012.txt /root/.config/cppcheck/misra_rules_2012.txt; \
+      cp /workspace/src/spec2code/pipeline_modules/critics/misra_rules_2012.txt /home/spec2code/.config/cppcheck/misra_rules_2012.txt; \
     else \
       echo "WARN: MISRA rules file not found at src/spec2code/pipeline_modules/critics/misra_rules_2012.txt"; \
     fi
@@ -170,7 +172,14 @@ RUN mkdir -p /root/.config/cppcheck \
 # --- Environment: prefer ocaml5 switch + venv ---
 ENV PATH="$VENV_DIR/bin:/opt/opam/ocaml5/bin:/usr/local/bin:/usr/bin:/bin" \
     VIRTUAL_ENV="$VENV_DIR" \
-    OPAM_SWITCH="ocaml5"
+    OPAM_SWITCH="ocaml5" \
+    HOME="/home/spec2code" \
+    PYTHONPATH="/workspace/src" \
+    SPEC2CODE_WORKSPACE_ROOT="/data" \
+    SPEC2CODE_OUTPUT_ROOT="/data/output" \
+    SPEC2CODE_INPUT_ROOT="/data/input" \
+    SPEC2CODE_CASE_STUDIES_ROOT="/data/projects" \
+    SPEC2CODE_GUI_SETTINGS_PATH="/data/settings/gui_settings.json"
 
 RUN printf '%s\n' \
       'export PATH="/opt/venv/bin:/opt/opam/ocaml5/bin:/usr/local/bin:/usr/bin:/bin"' \
@@ -179,4 +188,21 @@ RUN printf '%s\n' \
  && chmod 0644 /etc/profile.d/spec2code.sh \
  && printf '%s\n' '. /etc/profile.d/spec2code.sh' >> /etc/bash.bashrc
 
-CMD ["bash"]
+# Run as an unprivileged user and keep all mutable state on the /data volume.
+RUN groupadd --gid 10001 spec2code \
+ && useradd --uid 10001 --gid spec2code --home-dir /home/spec2code --shell /usr/sbin/nologin --no-create-home spec2code \
+ && mkdir -p /data/input /data/output /data/projects /data/settings \
+ && chown -R spec2code:spec2code /data /home/spec2code
+
+USER spec2code
+WORKDIR /workspace
+
+EXPOSE 8080
+VOLUME ["/data"]
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/runner', timeout=3).read(1)" || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["python", "-m", "spec2code.gui.run_server", "--host", "0.0.0.0", "--port", "8080"]

@@ -10,10 +10,11 @@ license: "MIT"
 homepage: "https://github.com/rse-verification/Spec2Code"
 bug-reports: "https://github.com/rse-verification/Spec2Code/issues"
 pin-depends: [
-  ["frama-c-vernfr.dev" "git+https://github.com/rse-verification/VerNFR.git#v1.1"]
+  ["frama-c-vernfr.dev" "git+https://github.com/rse-verification/VerNFR.git#d7a1fa063be56caf1ba3c29cd4c7938118638d73"]
 ]
 depends: [
   "ocaml" {>= "5.4" & < "5.6"}
   "frama-c" {>= "33.0" & < "34.0"}
   "frama-c-vernfr"
+  "alt-ergo" {= "2.6.4"}
 ]

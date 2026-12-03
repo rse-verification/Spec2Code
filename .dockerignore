@@ -29,3 +29,5 @@ tools/nfrcheck/_build/
 output/
 **/output/
 spec2code-workspace/
+.frama-c/
+nfr-log.txt
