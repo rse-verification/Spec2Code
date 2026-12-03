@@ -5,5 +5,5 @@ source = src/spec2code
 [report]
 precision = 1
 show_missing = True
-# Initial portable-suite baseline. Raise this as critical-path coverage grows.
-fail_under = 65
+# Portable-suite regression floor; keep the full application in scope.
+fail_under = 74

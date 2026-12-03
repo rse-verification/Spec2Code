@@ -181,6 +181,12 @@ __pycache__/
 .venv-*/
 venv/
 
+# Local Python coverage reports
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
 
 prompt_executions/
 

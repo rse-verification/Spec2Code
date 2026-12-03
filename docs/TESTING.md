@@ -95,7 +95,16 @@ python -m coverage report
 python -m coverage html
 ```
 
-`.coveragerc` measures statements and branches across `src/spec2code`, with an initial combined coverage floor of **65%**. This includes legacy modules; the threshold is a baseline, not a claim that every feature is fully tested.
+`.coveragerc` measures statements and branches across `src/spec2code`, with a combined coverage floor of **74%**. This includes legacy modules; the threshold is a regression floor, not a claim that every feature is fully tested. Coverage outputs are ignored by Git.
+
+Focused portable regressions include:
+
+- Provider configuration, credential isolation, response adapters, bounded parameter retries and safe Bedrock fallback (`test_provider_contracts.py`).
+- Filesystem round-trips, filtered copies, overwrite protection and reported I/O errors (`test_filesystem_io.py`).
+- Background pipeline jobs with controlled streams and real threads, including live logs, exit status, spawn failures and config cleanup (`test_pipeline_jobs.py`).
+- Invalid verification paths/options and staging cleanup without invoking external tools (`test_verify_validation.py`).
+
+Provider tests use SDK doubles, filesystem tests use temporary directories, and job tests synchronize with events rather than timing sleeps. They do not require paid inference or external case-study inputs.
 
 The GitHub Actions workflow runs:
 
