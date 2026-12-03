@@ -12,7 +12,8 @@ def test_offline_report_contains_analytics_assets_and_uses_workspace(tmp_path, m
     directory = tmp_path / "workspace" / "output" / "reports"
     html = (directory / "last-run.html").read_text(encoding="utf-8")
     assert 'id="criticAnalytics"' in html
-    assert "<\\/script>" in html
-    for asset in ("analytics.js", "analytics.css", "app.js", "styles.css"):
+    assert "\\u003c/script>" in html
+    assert 'data-result-tab="Overview"' in html
+    for asset in ("analytics.js", "analytics.css", "results.js", "runner.css", "theme.js"):
         assert (directory / asset).is_file()
         assert asset in html

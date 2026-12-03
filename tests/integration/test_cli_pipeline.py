@@ -98,14 +98,16 @@ def pipeline_config(tmp_path, monkeypatch):
     (["truncated model response"], 2, False),
     ([reply(-1)], 2, False),
 ])
-def test_cli_to_report_and_repair_budget(pipeline_config, model_server, responses, attempts, success, monkeypatch):
+@pytest.mark.parametrize("strict", [False, True])
+def test_cli_to_report_and_repair_budget(pipeline_config, model_server, responses, attempts, success, monkeypatch, strict):
     path, config = pipeline_config
     model_server.replies = responses
     path.write_text(json.dumps([config]), encoding="utf-8")
     monkeypatch.setattr("webbrowser.open", lambda *args: pytest.fail("--no-open-report must not launch a browser"))
 
     # Exit 0 means orchestration completed; the persisted verdict describes verification.
-    assert cli.main(["--config", str(path), "--no-open-report"]) == 0
+    flags = ["--fail-on-critic-failure"] if strict else []
+    assert cli.main(["--config", str(path), "--no-open-report", *flags]) == (1 if strict and not success else 0)
     assert len(model_server.requests) == attempts
     sample = next(Path(config["output_folder"]).glob("*/sample_000"))
     result = json.loads((sample / "output.json").read_text())
@@ -131,6 +133,54 @@ def test_cli_to_report_and_repair_budget(pipeline_config, model_server, response
     assert '"critics_success": ' + str(success).lower() in html
     assert (report.parent / "analytics.js").is_file()
     assert (Path(config["output_folder"]) / "output_pipeline.json").is_file()
+    snapshot = json.loads((Path(config["output_folder"]) / "config.json").read_text())
+    assert snapshot == [result["configuration"]]
+    assert result["configuration"]["natural_spec_path"].endswith("nlspec.txt")
+    assert Path(result["configuration"]["natural_spec_path"]).is_absolute()
+
+
+@pytest.mark.parametrize("outcome", ["tool_error", "timed_out", "skipped"])
+def test_operational_failures_are_saved_without_spending_repair_budget(pipeline_config, model_server, monkeypatch, outcome):
+    path, config = pipeline_config
+    config["max_generation_iterations"] = 5
+    monkeypatch.setitem(CRITIC_BUILDERS, "fixture-check", lambda *args: SimpleNamespace(name="fixture-check", run=lambda inp: {
+        "outcome": outcome, "success": False, "score": 0.0, "summary": "Resolve tool setup", "metrics": {}, "findings": [], "raw_output": "tool diagnostics",
+    }))
+    path.write_text(json.dumps([config]))
+    assert cli.main(["-c", str(path), "--no-open-report", "--fail-on-critic-failure"]) == 1
+    assert len(model_server.requests) == 1
+    sample = next(Path(config["output_folder"]).glob("*/sample_000/output.json"))
+    result = json.loads(sample.read_text())
+    assert result["generation_attempt_count"] == 1
+    assert result["generation_stop_reason"] == "critic_infrastructure_failure"
+    assert result["critics_results"][0]["outcome"] == outcome
+    assert result["generation_attempts"][0]["critics_results"][0]["outcome"] == outcome
+    assert (Path(os.environ["SPEC2CODE_OUTPUT_ROOT"]) / "reports/last-run.html").is_file()
+
+
+@pytest.mark.parametrize("batch_kind", ["samples", "configurations"])
+def test_strict_exit_includes_earlier_failures_even_when_last_sample_passes(pipeline_config, model_server, batch_kind):
+    path, config = pipeline_config
+    config["max_generation_iterations"] = 1
+    model_server.replies = [reply(-1), reply()]
+    configs = [config]
+    if batch_kind == "samples":
+        config["n_programs_generated"] = 2
+    else:
+        configs.append({**config, "output_folder": str(path.parent / "second-output")})
+    path.write_text(json.dumps(configs))
+    assert cli.main(["-c", str(path), "--no-open-report", "--fail-on-critic-failure"]) == 1
+    assert len(model_server.requests) == 2
+
+
+def test_strict_exit_treats_no_selected_critics_as_incomplete(pipeline_config, model_server):
+    path, config = pipeline_config
+    config["critics"] = []
+    path.write_text(json.dumps([config]))
+    assert cli.main(["-c", str(path), "--no-open-report", "--fail-on-critic-failure"]) == 1
+    assert len(model_server.requests) == 1
+    sample = next(Path(config["output_folder"]).glob("*/sample_000/output.json"))
+    assert json.loads(sample.read_text())["generation_stop_reason"] == "no_critics_selected"
 
 
 def test_cli_keeps_multiple_models_and_samples_separate(pipeline_config, model_server):
@@ -144,24 +194,37 @@ def test_cli_keeps_multiple_models_and_samples_separate(pipeline_config, model_s
     assert all(json.loads(sample.read_text())["generation_attempt_count"] == 1 for sample in samples)
 
 
+def test_openrouter_selection_reaches_sdk_with_unmodified_vendor_id(pipeline_config, model_server, monkeypatch):
+    path, config = pipeline_config
+    monkeypatch.setenv("OPENROUTER_API_KEY", "local-router-test")
+    monkeypatch.setenv("OPENROUTER_BASE_URL", os.environ["VLLM_BASE_URL"])
+    config["llms_used"] = ["openrouter/anthropic/claude-fixture"]
+    path.write_text(json.dumps([config]))
+    assert cli.main(["-c", str(path), "--no-open-report", "--fail-on-critic-failure"]) == 0
+    assert model_server.requests[0]["model"] == "anthropic/claude-fixture"
+    sample = next(Path(config["output_folder"]).glob("*/sample_000/output.json"))
+    assert json.loads(sample.read_text())["exact_model_used"] == "openrouter/anthropic/claude-fixture"
+
+
 @pytest.mark.native
-def test_real_cli_process_repairs_a_gcc_failure(pipeline_config, model_server, tmp_path):
+@pytest.mark.parametrize("repair_succeeds", [True, False])
+def test_real_cli_process_returns_gcc_verification_status(pipeline_config, model_server, tmp_path, repair_succeeds):
     if os.name == "nt" or shutil.which("gcc") is None:
         pytest.skip("requires GCC and POSIX critic commands")
     path, config = pipeline_config
     config["critics"] = ["compile"]
-    model_server.replies = [reply("missing_symbol"), reply()]
+    model_server.replies = [reply("missing_symbol"), reply() if repair_succeeds else reply("missing_symbol")]
     path.write_text(json.dumps([config]), encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "HOME": str(tmp_path), "PYTHON_DOTENV_DISABLED": "1"}
     # Cold SDK imports on a Windows-mounted WSL filesystem can exceed a minute.
-    completed = subprocess.run([sys.executable, "-m", "spec2code.cli.run_pipeline", "-c", str(path), "--no-open-report"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
-    assert completed.returncode == 0, completed.stdout + completed.stderr
+    completed = subprocess.run([sys.executable, "-m", "spec2code.cli.run_pipeline", "-c", str(path), "--no-open-report", "--fail-on-critic-failure"], cwd=ROOT, env=env, capture_output=True, text=True, timeout=180)
+    assert completed.returncode == (0 if repair_succeeds else 1), completed.stdout + completed.stderr
     sample = next(Path(config["output_folder"]).glob("*/sample_000/output.json"))
     result = json.loads(sample.read_text())
     assert result["generation_attempt_count"] == 2
     assert result["generation_attempts"][0]["critics_results"][0]["success"] is False
     assert result["critics_results"][0]["tool"] == "compile"
     assert_critic_result_shape(result["critics_results"][0])
-    assert result["critics_success"] is True
+    assert result["critics_success"] is repair_succeeds
     assert "missing_symbol" in model_server.requests[1]["messages"][0]["content"]
     assert (Path(env["SPEC2CODE_OUTPUT_ROOT"]) / "reports/last-run.html").is_file()

@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from spec2code.pipeline_modules.critics.critics_interface import Critic, CriticInput, CriticResult
 from spec2code.pipeline_modules.critics.critics_registry import CRITIC_BUILDERS, DEFAULT_CRITIC_NAMES
+from spec2code.pipeline_modules.critics.outcomes import exception_result, normalize_result, summarize_results
 
 
 def _fmt_duration(seconds: float) -> str:
@@ -100,23 +101,22 @@ def run_critics_on_artifacts(
         }
 
     results: List[CriticResult] = []
-    overall_success = True
-    overall_score = 1.0
     compile_succeeded: Optional[bool] = None
 
     critics_list = list(critics)
 
     execution_order = {
         "compile": 0,
-        "no-loops": 1,
-        "framac-wp": 2,
-        "cppcheck-misra": 3,
-        "polyspace-bug-finder": 4,
-        "vernfr-control-flow": 5,
-        "vernfr-data-flow": 6,
-        "binary-size": 7,
-        "valgrind": 8,
-        "esbmc": 9,
+        "test-execution": 1,
+        "no-loops": 2,
+        "framac-wp": 3,
+        "cppcheck-misra": 4,
+        "polyspace-bug-finder": 5,
+        "vernfr-control-flow": 6,
+        "vernfr-data-flow": 7,
+        "binary-size": 8,
+        "valgrind": 9,
+        "esbmc": 10,
     }
     # Compile produces the executable required by runtime critics. Keep all
     # other critics in their user-facing order for predictable execution logs.
@@ -130,8 +130,16 @@ def run_critics_on_artifacts(
         name = getattr(critic, "name", "") or "unknown"
         print(f"[critics] {idx}/{total_critics} start: {name}", flush=True)
 
-        n_cfg = dict(configs.get(name, {}))
-        critic_timeout = int(n_cfg.get("timeout", timeout))
+        try:
+            n_cfg = dict(configs.get(name, {}))
+            critic_timeout = int(n_cfg.get("timeout", timeout))
+            if critic_timeout <= 0:
+                raise ValueError("Critic timeout must be positive.")
+        except (ValueError, TypeError) as exc:
+            results.append(exception_result(name, exc))
+            if name == "compile":
+                compile_succeeded = False
+            continue
 
         which = targets.get(name, "raw")
         if which == "spec":
@@ -139,6 +147,8 @@ def run_critics_on_artifacts(
                 r: CriticResult = {
                     "tool": name,
                     "success": False,
+                    "outcome": "tool_error",
+                    "reason": "missing_target",
                     "score": 0.0,
                     "summary": "Critic target missing.",
                     "metrics": {"message": "spec_c_path is required for this critic"},
@@ -151,9 +161,7 @@ def run_critics_on_artifacts(
                     }],
                     "raw_output": "",
                 }
-                results.append(r)
-                overall_success = False
-                overall_score = 0.0
+                results.append(normalize_result(r, name))
                 if name == "compile":
                     compile_succeeded = False
                 continue
@@ -167,11 +175,14 @@ def run_critics_on_artifacts(
             "context": {**dict(ctx_base), **n_cfg},
         }
 
-        if name == "valgrind" and compile_succeeded is False:
+        if name in {"test-execution", "valgrind"} and compile_succeeded is False:
             msg = "Compilation failed; compiled executable is unavailable."
             r = {
                 "tool": name,
                 "success": False,
+                "outcome": "skipped",
+                "reason": "dependency_failed",
+                "blocked_by": "compile",
                 "score": 0.0,
                 "summary": "Critic dependency failed.",
                 "metrics": {
@@ -189,14 +200,15 @@ def run_critics_on_artifacts(
                 "raw_output": "",
                 "elapsed_time_s": 0.0,
             }
-            results.append(r)
-            overall_success = False
-            overall_score = 0.0
-            print(f"[critics] {idx}/{total_critics} done: {name} fail (0s)", flush=True)
+            results.append(normalize_result(r, name))
+            print(f"[critics] {idx}/{total_critics} done: {name} skipped (0s; dependency failed)", flush=True)
             continue
 
         t0 = time.perf_counter()
-        r = critic.run(inp)
+        try:
+            r = normalize_result(critic.run(inp), name)
+        except Exception as exc:
+            r = exception_result(name, exc)
         elapsed = time.perf_counter() - t0
 
         r["metrics"] = dict(r.get("metrics", {}))
@@ -206,10 +218,7 @@ def run_critics_on_artifacts(
         results.append(r)
         if name == "compile":
             compile_succeeded = bool(r["success"])
-        overall_success = overall_success and bool(r["success"])
-        overall_score = min(overall_score, float(r.get("score", 0.0)))
-
-        status = "ok" if r.get("success") else "fail"
+        status = r["outcome"]
         print(f"[critics] {idx}/{total_critics} done: {name} {status} ({_fmt_duration(elapsed)})", flush=True)
 
     if remove_compiled and compiled_output_path:
@@ -219,8 +228,4 @@ def run_critics_on_artifacts(
         except OSError:
             pass
 
-    return {
-        "critics_success": overall_success,
-        "critics_score": overall_score if results else 0.0,
-        "critics_results": results,
-    }
+    return summarize_results(results)

@@ -45,7 +45,7 @@ jobs:
         run: python -m coverage report
       - name: JavaScript tests
         if: ${{ !cancelled() }}
-        run: node --test tests/unit/gui/test_analytics.cjs
+        run: node --test tests/unit/gui/test_analytics.cjs tests/unit/gui/test_run_monitor.cjs
       - if: ${{ !cancelled() }}
         run: python -m coverage xml
       - uses: actions/upload-artifact@v7.0.2
@@ -102,6 +102,7 @@ jobs:
       - run: python -m pip install -r requirements-test.txt
       - run: python -m playwright install --with-deps chromium
       - run: python -m pytest -m e2e -q --junitxml=browser-results.xml
+      - run: python tests/unit/gui/results_navigation_check.py
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

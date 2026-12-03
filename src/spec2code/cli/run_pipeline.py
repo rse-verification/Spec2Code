@@ -46,6 +46,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Do not open the generated HTML report in a browser after execution.",
     )
 
+    parser.add_argument(
+        "--fail-on-critic-failure",
+        action="store_true",
+        help="Exit 1 if any final sample does not pass all selected critics (including tool errors, timeouts, skips or exhausted repairs).",
+    )
+
     return parser.parse_args(argv)
 
 
@@ -70,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     return run_pipeline(
         config_path=args.config,
         open_report=args.open_report,
+        fail_on_critic_failure=args.fail_on_critic_failure,
     )
 
 

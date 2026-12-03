@@ -59,6 +59,7 @@ def run_pipeline(
     *,
     config_path: Path,
     open_report: bool = False,
+    fail_on_critic_failure: bool = False,
 ) -> int:
     """
     Execute pipelines defined in the provided configuration file.
@@ -71,10 +72,15 @@ def run_pipeline(
     open_report:
         If True, open the generated HTML report automatically in a browser.
 
+    fail_on_critic_failure:
+        Return 1 if any final sample lacks a passing verdict from every selected
+        critic. The default preserves exit 0 for completed orchestration.
+
     Returns
     -------
     int
-        Exit code (0 for success).
+        Zero for completed orchestration, or 1 for a failed/incomplete final
+        sample when fail_on_critic_failure is enabled.
     """
 
     start_all = time.perf_counter()
@@ -120,6 +126,7 @@ def run_pipeline(
 
     pipeline_times: list[float] = []
     latest_output_json: str | None = None
+    all_passed = bool(prepared)
 
     for i, pipeline_cfg in enumerate(prepared, start=1):
 
@@ -132,10 +139,11 @@ def run_pipeline(
 
         pipeline_start = time.perf_counter()
 
-        execute_pipeline_prepared(
+        passed = execute_pipeline_prepared(
             pipeline_cfg,
             runtime=runtime,
         )
+        all_passed = all_passed and passed is True
 
         pipeline_elapsed = time.perf_counter() - pipeline_start
         pipeline_times.append(pipeline_elapsed)
@@ -174,4 +182,4 @@ def run_pipeline(
             open_in_browser=open_report,
         )
 
-    return 0
+    return 1 if fail_on_critic_failure and not all_passed else 0

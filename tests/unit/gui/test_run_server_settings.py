@@ -106,6 +106,12 @@ def test_settings_api_payload_has_redacted_public_shape(monkeypatch):
                 "configured_secrets": {"api_key": True},
                 "secret_sources": {"api_key": "keyring"},
             },
+            "openrouter": {
+                "ready": False,
+                "configured": False,
+                "configured_secrets": {"api_key": False},
+                "secret_sources": {"api_key": "unset"},
+            },
             "anthropic": {
                 "ready": False,
                 "configured": False,
@@ -475,3 +481,58 @@ def test_bedrock_filters_non_text_inactive_and_provisioned_only_models():
         {"inferenceProfileId": "opaque", "models": [{"modelArn": "arn:aws:bedrock:region::foundation-model/amazon.nova-canvas-v1:0"}]},
     ]})
     assert profiles == ["bedrock-profile/good"]
+
+
+def test_openrouter_settings_discovery_and_key_test(monkeypatch, tmp_path):
+    store = SettingsStore(tmp_path / "settings.json", environment={}, keyring_backend=_NoKeyring())
+    nonsecrets, secrets, clear = run_server._settings_updates({"providers": {"openrouter": {"api_key": "router-private-test"}}})
+    store.update(nonsecrets=nonsecrets, secrets=secrets, clear_secrets=set(clear))
+    monkeypatch.setattr(run_server, "SETTINGS_STORE", store)
+    env = dict(store.env_snapshot({}))
+    assert env["OPENROUTER_API_KEY"] == "router-private-test"
+    calls = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            self.models = self
+            calls.append(kwargs)
+
+        def list(self):
+            return [{"id": "anthropic/claude-test"}]
+
+        def get(self, path, cast_to):
+            assert path == "/key" and cast_to is dict
+            return {"data": {"label": "test"}}
+
+    monkeypatch.setattr(run_server.llms, "OpenAI", Client)
+    models, _ = run_server._discover_provider_models(env)
+    assert "openrouter/anthropic/claude-test" in models
+    assert calls[0]["base_url"] == "https://openrouter.ai/api/v1"
+    assert calls[0]["api_key"] == "router-private-test"
+    monkeypatch.setattr(run_server, "_effective_runtime_env", lambda: env)
+    assert run_server._test_provider_connection("openrouter")["ok"]
+    assert "router-private-test" not in json.dumps(run_server._settings_api_payload())
+    if store.config_path.exists():
+        assert "router-private-test" not in store.config_path.read_text()
+    assert run_server._models_cache_key(env) != run_server._models_cache_key({**env, "OPENROUTER_API_KEY": "changed"})
+    store.update(clear_secrets={"openrouter_api_key"})
+    assert "OPENROUTER_API_KEY" not in store.env_snapshot({})
+
+
+def test_model_catalog_keeps_other_provider_sections_visible(monkeypatch):
+    monkeypatch.setattr(run_server, "_discover_provider_models", lambda env: (["openai/gpt-test"], []))
+    monkeypatch.setattr(run_server, "_credential_ready_models", lambda env: ([], {}))
+    monkeypatch.setattr(run_server, "_list_bedrock_models", lambda env, **kwargs: ([], None))
+    groups = {group["id"]: group for group in run_server._compute_models_payload({})["providers"]}
+    assert set(groups) == {"openai", "openrouter", "anthropic", "aws_bedrock", "ollama", "vllm"}
+    assert groups["anthropic"]["models"] == []
+    assert groups["anthropic"]["message"]
+
+
+def test_openrouter_catalog_uses_declared_text_modalities():
+    ids = run_server._model_ids({"data": [
+        {"id": "vendor/text", "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}},
+        {"id": "vendor/vision", "architecture": {"input_modalities": ["text", "image"], "output_modalities": ["text"]}},
+        {"id": "vendor/picture", "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]}},
+    ]}, text_only=True)
+    assert ids == ["vendor/text", "vendor/vision"]

@@ -8,9 +8,32 @@ from typing import Any, Dict
 class ModelOutputError(ValueError):
     """A completed model response whose artifacts cannot be used by the pipeline."""
 
-    def __init__(self, message: str, raw_output: str):
+    def __init__(self, message: str, raw_output: str, response_metadata=None):
         super().__init__(message)
         self.raw_output = raw_output
+        self.response_metadata = response_metadata or {}
+
+
+def _response_metadata(output_llm: Any) -> Dict[str, Any]:
+    try:
+        data = output_llm.json()
+        response = data.get("response", data)
+        if not isinstance(response, dict):
+            return {}
+        choices = response.get("choices") or []
+        choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+        return {key: value for key, value in {
+            "provider": data.get("provider"),
+            "model": data.get("model") or response.get("model"),
+            "finish_reason": choice.get("finish_reason"),
+            "usage": response.get("usage"),
+            "status": response.get("status"),
+            "incomplete_details": response.get("incomplete_details"),
+            "refusal": (choice.get("message") or {}).get("refusal"),
+            "request_parameters": data.get("request_parameters"),
+        }.items() if value is not None}
+    except Exception:
+        return {}
 
 
 def _text_blocks(content: Any) -> str:
@@ -104,9 +127,19 @@ def _parse_artifacts(text: str) -> Dict[str, Any]:
 
 def extract_llm_response_info(output_llm: Any) -> Dict[str, Any]:
     raw_text = _get_model_text(output_llm)
+    metadata = _response_metadata(output_llm)
     try:
         if not raw_text.strip():
-            raise ValueError("Model returned empty text output.")
+            reason = metadata.get("finish_reason")
+            usage = metadata.get("usage") or {}
+            reasoning = (usage.get("completion_tokens_details") or {}).get("reasoning_tokens")
+            detail = (
+                f" Completion token limit reached (reasoning tokens: {reasoning if reasoning is not None else 'not reported'})."
+                if reason == "length" else
+                " The provider refused the response." if metadata.get("refusal") else
+                f" Provider finish reason: {reason}." if reason else ""
+            )
+            raise ValueError("Model returned empty text output." + detail)
         obj = _parse_artifacts(raw_text.replace("\r\n", "\n").replace("\r", "\n"))
         for key in ("c", "h"):
             if key not in obj:
@@ -115,9 +148,10 @@ def extract_llm_response_info(output_llm: Any) -> Dict[str, Any]:
                 raise ValueError(f"Model output field '{key}' must be a non-empty string.")
         return {
             "raw_output": raw_text,
+            "response_metadata": metadata,
             "code": obj["c"].strip(),
             "generated_header": obj["h"].strip(),
             "exact_model_used": obj.get("model") if isinstance(obj.get("model"), str) and obj["model"].strip() else "unknown",
         }
     except ValueError as exc:
-        raise ModelOutputError(str(exc), raw_text) from exc
+        raise ModelOutputError(str(exc), raw_text, metadata) from exc

@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Literal, Optional, Protocol, TypedDict
 from typing_extensions import NotRequired, Required
 
 Severity = Literal["info", "warning", "error"]
+CriticOutcome = Literal["passed", "failed_verification", "tool_error", "timed_out", "skipped"]
 
 
 class Finding(TypedDict):
@@ -24,6 +25,11 @@ class CriticResult(TypedDict):
     findings: List[Finding]
     raw_output: str
     elapsed_time_s: NotRequired[float]
+    # Optional for legacy plugins; the runner always materializes these fields.
+    outcome: NotRequired[CriticOutcome]
+    repairable: NotRequired[bool]
+    reason: NotRequired[str]
+    blocked_by: NotRequired[str]
 
 
 class CriticInput(TypedDict, total=False):

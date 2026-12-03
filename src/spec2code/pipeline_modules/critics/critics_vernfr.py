@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from spec2code.pipeline_modules.subprocess_creator import run_command
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 
 class VernfrCritic:
@@ -24,6 +25,7 @@ class VernfrCritic:
         self.default_script_path = default_script_path
         self.timeout = int(timeout)
 
+    @standardized
     def run(self, inp: CriticInput) -> CriticResult:
         c_file_path = inp["c_file_path"]
         timeout = int(inp.get("timeout", self.timeout))
@@ -58,7 +60,7 @@ class VernfrCritic:
 
         if not os.path.exists(script_path):
             msg = f"Script not found: {script_path}"
-            return _fail(self.name, msg, c_file_path, metrics={"message": msg, "script_path": script_path})
+            return _fail(self.name, msg, c_file_path, metrics={"message": msg, "script_path": script_path}, outcome="skipped")
 
         if not os.path.isdir(folder):
             msg = f"Folder does not exist: {folder}"
@@ -121,7 +123,24 @@ class VernfrCritic:
                 c_file_path,
                 metrics={"message": msg, "command": cmd, "timeout": timeout},
                 raw_output=raw,
+                outcome="timed_out",
             )
+
+        if _tool_error(raw):
+            interface_crash = bool(re.search(r"ispec[_\w.]*parser|Parser_lib|MenhirBasics|SpecError", raw, re.I))
+            message = (
+                "VerNFR could not parse the interface specification. Check the .is syntax (entry declarations must be comma-separated)."
+                if interface_crash else "VerNFR/Frama-C crashed; this is a tool failure, not a generated-code rule violation."
+            )
+            result = _fail(self.name, message, interface_path or c_file_path, {
+                "command": cmd, "exit_code": exit_code, "interface_path": interface_path or staged_interface,
+                "timeout": timeout, "process_real_s": timing.get("real"),
+                "process_user_s": timing.get("user"), "process_sys_s": timing.get("sys"),
+            }, raw_output=raw, outcome=command_failure_outcome(exit_code, raw))
+            result["reason"] = "interface_parse_error" if interface_crash else "tool_crash"
+            result["findings"][0]["rule"] = "interface_parse_error" if interface_crash else "vernfr_tool_error"
+            result["findings"][0]["location"] = {"file": interface_path or staged_interface} if interface_crash else None
+            return result
 
         # Prefer exit code if available
         if exit_code is not None and exit_code != 0:
@@ -129,6 +148,7 @@ class VernfrCritic:
             summary = findings[0]["message"] if findings else f"VernFr failed (exit code {exit_code})."
             return {
                 "tool": self.name,
+                "outcome": command_failure_outcome(exit_code, raw, default=("failed_verification" if _has_error(raw) and not _tool_error(raw) else "tool_error")),
                 "success": False,
                 "score": 0.0,
                 "summary": summary,
@@ -155,6 +175,7 @@ class VernfrCritic:
             summary = findings[0]["message"] if findings else "VernFr checks failed."
             return {
                 "tool": self.name,
+                "outcome": "tool_error" if _tool_error(raw) else "failed_verification",
                 "success": False,
                 "score": 0.0,
                 "summary": summary,
@@ -231,9 +252,10 @@ def _join_output(stdout_str: Optional[str], stderr_str: Optional[str]) -> str:
     return (a or b) + ("\n" if (a or b) else "")
 
 
-def _fail(tool: str, msg: str, c_file_path: str, metrics: Dict[str, Any], raw_output: str = "") -> CriticResult:
+def _fail(tool: str, msg: str, c_file_path: str, metrics: Dict[str, Any], raw_output: str = "", outcome: str = "tool_error") -> CriticResult:
     return {
         "tool": tool,
+        "outcome": outcome,
         "success": False,
         "score": 0.0,
         "summary": msg,
@@ -247,6 +269,10 @@ def _fail(tool: str, msg: str, c_file_path: str, metrics: Dict[str, Any], raw_ou
         }],
         "raw_output": raw_output,
     }
+
+
+def _tool_error(raw: str) -> bool:
+    return bool(re.search(r"fatal error|traceback|exception|internal error|command not found|unexpected error|full backtrace|MenhirBasics\.Error|please report as ['\"]crash", raw, re.I))
 
 
 def _has_error(raw: str) -> bool:

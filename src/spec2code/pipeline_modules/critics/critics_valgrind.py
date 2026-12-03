@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 
 from spec2code.pipeline_modules.subprocess_creator import run_command
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 
 class ValgrindCritic:
@@ -44,6 +45,7 @@ class ValgrindCritic:
         self.massif = massif or self.heap_limit_bytes > 0 or self.stack_limit_bytes > 0
         self.memcheck = memcheck
 
+    @standardized
     def run(self, inp: CriticInput) -> CriticResult:
         c_file_path = inp["c_file_path"]
         timeout = int(inp.get("timeout", 60))
@@ -57,6 +59,7 @@ class ValgrindCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Valgrind analysis failed, executable not provided.",
+                "outcome": "tool_error",
                 "findings": [{
                     "tool": self.name,
                     "severity": "error",
@@ -78,6 +81,7 @@ class ValgrindCritic:
         exit_codes: Dict[str, Any] = {}
         process_timing: Dict[str, float] = {}
         success = True
+        outcomes = []
 
         if not os.path.exists(compiled_output_path):
             msg = "Executable not found"
@@ -86,6 +90,7 @@ class ValgrindCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Valgrind analysis failed, executable not found.",
+                "outcome": "tool_error",
                 "findings": [{
                     "tool": self.name,
                     "severity": "error",
@@ -141,6 +146,7 @@ class ValgrindCritic:
                 if not completed:
                     msg = "Valgrind massif timeout"
                     return {
+                        "outcome": "timed_out",
                         "tool": self.name,
                         "success": False,
                         "score": 0.0,
@@ -165,6 +171,7 @@ class ValgrindCritic:
 
                 exit_codes["massif"] = _exit_code
                 if _exit_code:
+                    outcomes.append(command_failure_outcome(_exit_code, raw_output))
                     msg = "Massif returned with non-zero exit code"
                     success = False
                     summaries.append(msg + ".")
@@ -184,6 +191,9 @@ class ValgrindCritic:
                     success = success and massif_analysis["success"]
                     summaries.append(massif_analysis["summary"])
                     metrics.update(massif_analysis["metrics"])
+                    outcomes.append("passed" if massif_analysis["success"] else (
+                        "failed_verification" if massif_analysis["metrics"].get("snapshot_count", 0) > 0 else "tool_error"
+                    ))
                     findings.extend(massif_analysis["findings"])
             finally:
                 try:
@@ -225,6 +235,7 @@ class ValgrindCritic:
             if not completed:
                 msg = "Valgrind memcheck timeout"
                 return {
+                    "outcome": "timed_out",
                     "tool": self.name,
                     "success": False,
                     "score": 0.0,
@@ -247,6 +258,11 @@ class ValgrindCritic:
 
             exit_codes["memcheck"] = _exit_code
             memcheck_analysis = _analyze_memcheck(raw_output, compiled_output_path)
+            error_count = memcheck_analysis["metrics"].get("memcheck_error_count")
+            if error_count is None or _exit_code not in (None, 0, 99) or (_exit_code == 99 and not error_count):
+                outcomes.append(command_failure_outcome(_exit_code, raw_output))
+            else:
+                outcomes.append("passed" if memcheck_analysis["success"] else "failed_verification")
 
             success = success and memcheck_analysis["success"] and (not _exit_code)
             summaries.append(memcheck_analysis["summary"])
@@ -263,6 +279,7 @@ class ValgrindCritic:
                     })
 
         if not self.massif and not self.memcheck:
+            outcomes.append("skipped")
             success = False
             summaries.append("No Valgrind tools enabled.")
             findings.append({
@@ -275,6 +292,7 @@ class ValgrindCritic:
 
         return {
             "tool": self.name,
+            "outcome": next((kind for kind in ("tool_error", "skipped", "failed_verification") if kind in outcomes), "passed"),
             "success": success,
             "score": 1.0 if success else 0.0,
             "summary": " ".join(summaries),

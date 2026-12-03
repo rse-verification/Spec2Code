@@ -266,3 +266,21 @@ def test_vernfr_run_parser_crash_output_without_exit_code_fails(tmp_path, monkey
     assert result["success"] is False
     assert result["score"] == 0.0
     assert len(result["findings"]) >= 1
+    assert result["outcome"] == "tool_error"
+    assert result["reason"] == "interface_parse_error"
+
+
+@pytest.mark.parametrize("exit_code", [None, 125])
+def test_menhir_backtrace_is_one_interface_tool_error_not_multiple_code_findings(tmp_path, monkeypatch, exit_code):
+    source = _write_file(tmp_path / "main.c", "int main(void) { return 0; }")
+    script = _write_file(tmp_path / "runner.sh", "#!/bin/bash\n")
+    interface = _write_file(tmp_path / "main.is", "malformed interface")
+    raw = "Checking rule R1\nThe full backtrace is:\nUnexpected error (Parser_lib.Ispec_parser.MenhirBasics.Error).\nPlease report as 'crash' at https://git.frama-c.com/pub/frama-c/issues\n"
+    monkeypatch.setattr(critics_vernfr, "run_command", lambda *a, **kw: (raw, "", True, exit_code, {}))
+    result = critics_vernfr.VernfrCritic(default_script_path=str(script)).run({"c_file_path": str(source), "context": {"interface_path": str(interface)}})
+    assert result["outcome"] == "tool_error"
+    assert result["repairable"] is False
+    assert len(result["findings"]) == 1
+    assert result["findings"][0]["location"]["file"] == str(interface)
+    assert result["findings"][0]["rule"] == "interface_parse_error"
+    assert result["raw_output"].strip() == raw.strip()

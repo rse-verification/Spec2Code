@@ -28,6 +28,7 @@ def test_gui_framac_defaults_and_overrides_reach_the_runtime_critic():
     critic = CRITIC_BUILDERS["framac-wp"](defaults, [], 999)
     assert critic.timeout == 60
     assert critic.wp_timeout == 2
+    assert critic.cache == "none"
     override = CRITIC_BUILDERS["framac-wp"]({**defaults, "timeout": 180, "wp_timeout": 5}, [], 999)
     assert override.timeout == 180
     assert override.wp_timeout == 5

@@ -8,6 +8,7 @@ import pytest
 
 from spec2code.core import pipeline_executor
 from spec2code.pipeline_modules.config_loader import PreparedConfig
+from spec2code.pipeline_modules.critics import critics_framac_wp
 
 
 class _FakeLLM:
@@ -368,6 +369,100 @@ def test_execute_pipeline_prepared_retries_until_critics_pass(tmp_path, monkeypa
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("repair_succeeds", [True, False])
+def test_one_repair_retries_completed_wp_goal_timeouts_with_full_feedback(tmp_path, monkeypatch, repair_succeeds):
+    cfg = _make_cfg(tmp_path)
+    # The GUI maps one repair iteration to two total generation attempts.
+    cfg.max_generation_iterations = 2
+    cfg.critic_options = {}
+    cfg.critics = ["compile", "framac-wp", "cppcheck-misra"]
+    prompts = []
+    checks = {"wp": 0, "misra": 0}
+    response = "BEGIN_C\nvoid ShutdownAlgorithm_10ms(void) {}\nEND_C\nBEGIN_H\nvoid ShutdownAlgorithm_10ms(void);\nEND_H"
+
+    def prompt(text, **kwargs):
+        prompts.append(text)
+        return SimpleNamespace(text=lambda: response)
+
+    def wp_command(*args, **kwargs):
+        checks["wp"] += 1
+        if checks["wp"] > 1 and repair_succeeds:
+            return "[wp] Proved goals: 2 / 2\n", "", True, 0, {}
+        return ("[wp] [Timeout] typed_real_step_ensures_flag_init\n"
+                "[wp] Proved goals: 1 / 2\n"
+                "Goal Post-condition flag_init:\nGOOD_B_PRED(stored_status) ==> read_flag == TRUE\n",
+                "", True, 0, {})
+
+    def misra(inp):
+        checks["misra"] += 1
+        passed = checks["misra"] > 1
+        return {"success": passed, "score": float(passed), "summary": "MISRA ok" if passed else "MISRA scope finding"}
+
+    monkeypatch.setattr(critics_framac_wp, "run_command", wp_command)
+    cfg.critics_instances = [
+        SimpleNamespace(name="compile", run=lambda inp: {"success": True, "score": 1.0}),
+        critics_framac_wp.FramaCWPCritic(solvers=["Alt-Ergo"], wp_timeout=2),
+        SimpleNamespace(name="cppcheck-misra", run=misra),
+    ]
+    runtime = SimpleNamespace(llms_available={cfg.llms_used[0]: SimpleNamespace(prompt=prompt)})
+
+    passed = pipeline_executor.execute_pipeline_prepared(cfg, runtime=runtime)
+    sample = Path(cfg.output_folder) / cfg.llms_used[0] / "sample_000"
+    result = json.loads((sample / "output.json").read_text())
+
+    assert len(prompts) == checks["wp"] == checks["misra"] == 2
+    assert passed is repair_succeeds
+    assert prompts[0] == "PROMPT"
+    assert "flag_init" in prompts[1]
+    assert "GOOD_B_PRED(stored_status) ==> read_flag == TRUE" in prompts[1]
+    assert "MISRA scope finding" in prompts[1]
+    assert "property is unproved, not necessarily false" in prompts[1]
+    assert "Do not weaken or change" in prompts[1]
+    assert result["generation_attempt_count"] == 2
+    assert result["generation_attempts"][0]["critics_outcome"] == "timed_out"
+    assert result["generation_attempts"][0]["critics_results"][1]["repairable"] is True
+    assert result["generation_stop_reason"] == (
+        "all_critics_passed" if repair_succeeds else "max_generation_iterations_reached"
+    )
+    assert (sample / "attempt_000/output.json").is_file()
+    assert (sample / "attempt_001/output.json").is_file()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("failure", ["process_timeout", "tool_error"])
+def test_infrastructure_failure_stops_without_spending_the_repair_attempt(tmp_path, monkeypatch, failure):
+    cfg = _make_cfg(tmp_path)
+    cfg.max_generation_iterations = 2
+    cfg.critic_options = {}
+    cfg.critics = ["framac-wp", "cppcheck-misra"]
+    prompts = []
+
+    def prompt(text, **kwargs):
+        prompts.append(text)
+        return SimpleNamespace(text=lambda: "BEGIN_C\nvoid ShutdownAlgorithm_10ms(void) {}\nEND_C\nBEGIN_H\nvoid ShutdownAlgorithm_10ms(void);\nEND_H")
+
+    def wp_command(*args, **kwargs):
+        if failure == "process_timeout":
+            return "partial output", "Timeout", False, None, {}
+        return "fatal error: tool crashed", "", True, 1, {}
+
+    monkeypatch.setattr(critics_framac_wp, "run_command", wp_command)
+    cfg.critics_instances = [
+        critics_framac_wp.FramaCWPCritic(solvers=["Alt-Ergo"], wp_timeout=2),
+        SimpleNamespace(name="cppcheck-misra", run=lambda inp: {"success": False, "score": 0.0}),
+    ]
+    runtime = SimpleNamespace(llms_available={cfg.llms_used[0]: SimpleNamespace(prompt=prompt)})
+
+    assert pipeline_executor.execute_pipeline_prepared(cfg, runtime=runtime) is False
+    sample = Path(cfg.output_folder) / cfg.llms_used[0] / "sample_000"
+    result = json.loads((sample / "output.json").read_text())
+    assert len(prompts) == result["generation_attempt_count"] == 1
+    assert result["generation_stop_reason"] == "critic_infrastructure_failure"
+    assert result["critics_blocking"] == ["framac-wp"]
+    assert not (sample / "attempt_001").exists()
+
+
+@pytest.mark.unit
 def test_build_repair_prompt_includes_failed_attempt_and_failed_critics():
     prompt = pipeline_executor._build_repair_prompt(
         original_prompt="ORIGINAL TASK\n",
@@ -396,6 +491,19 @@ def test_build_repair_prompt_includes_failed_attempt_and_failed_critics():
     assert "1. compile" in prompt
     assert "Summary: missing undeclared" in prompt
     assert "cppcheck-misra" not in prompt
+
+
+def test_repair_prompt_only_contains_code_verification_diagnostics():
+    prompt = pipeline_executor._build_repair_prompt(original_prompt="Implement step", attempt_entry={
+        "critics_results": [
+            {"tool": "compile", "outcome": "failed_verification", "success": False, "summary": "undefined identifier"},
+            {"tool": "wp", "outcome": "tool_error", "success": False, "summary": "repair the installation"},
+            {"tool": "mem", "outcome": "timed_out", "success": False, "summary": "increase process timeout"},
+        ],
+    })
+    assert "undefined identifier" in prompt
+    assert "repair the installation" not in prompt
+    assert "increase process timeout" not in prompt
 
 
 @pytest.mark.unit

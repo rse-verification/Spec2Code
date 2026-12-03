@@ -5,6 +5,7 @@ from typing import Any, Dict, List
 
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult
 from spec2code.pipeline_modules.subprocess_creator import run_command
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 
 class BinarySizeCritic:
@@ -33,6 +34,7 @@ class BinarySizeCritic:
     ):
         self.binary_size_limit_bytes = binary_size_limit_bytes
 
+    @standardized
     def run(self, inp: CriticInput) -> CriticResult:
         c_file_path = inp["c_file_path"]
         timeout = int(inp.get("timeout", 60))
@@ -67,6 +69,7 @@ class BinarySizeCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Failed to create object file, C-file not found.",
+                "outcome": "tool_error",
                 "metrics": {"message": msg},
                 "findings": [{
                     "tool": self.name,
@@ -89,6 +92,7 @@ class BinarySizeCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Failed to create object file.",
+                "outcome": "tool_error",
                 "metrics": {"message": msg, "object_file_output_path": object_file_output_path},
                 "findings": [{
                     "tool": self.name,
@@ -135,6 +139,7 @@ class BinarySizeCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Binary size compile step timed out.",
+                "outcome": "timed_out",
                 "metrics": {
                     "message": msg,
                     "command": compile_cmd,
@@ -156,6 +161,7 @@ class BinarySizeCritic:
         if exit_code not in (0, None):
             msg = "Failed to compile object file."
             return _finish({
+                "outcome": command_failure_outcome(exit_code, raw_output_compile, default="failed_verification"),
                 "tool": self.name,
                 "success": False,
                 "score": 0.0,
@@ -186,6 +192,7 @@ class BinarySizeCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Failed to compile object file.",
+                "outcome": "tool_error",
                 "metrics": {
                     "message": msg,
                     "command": compile_cmd,
@@ -228,6 +235,7 @@ class BinarySizeCritic:
         if not completed:
             msg = "Binary size command timeout."
             return _finish({
+                "outcome": "timed_out",
                 "tool": self.name,
                 "success": False,
                 "score": 0.0,
@@ -253,6 +261,7 @@ class BinarySizeCritic:
         if exit_code not in (0, None):
             msg = "Binary size command failed."
             return _finish({
+                "outcome": command_failure_outcome(exit_code, raw_output),
                 "tool": self.name,
                 "success": False,
                 "score": 0.0,
@@ -281,6 +290,7 @@ class BinarySizeCritic:
         if size_bytes is None:
             msg = "Failed to parse binary size output."
             return _finish({
+                "outcome": "tool_error",
                 "tool": self.name,
                 "success": False,
                 "score": 0.0,

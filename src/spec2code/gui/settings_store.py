@@ -28,6 +28,7 @@ NONSECRET_FIELDS = MappingProxyType(
 SECRET_FIELDS = MappingProxyType(
     {
         "openai_api_key": "OPENAI_API_KEY",
+        "openrouter_api_key": "OPENROUTER_API_KEY",
         "anthropic_api_key": "ANTHROPIC_API_KEY",
         "aws_access_key_id": "AWS_ACCESS_KEY_ID",
         "aws_secret_access_key": "AWS_SECRET_ACCESS_KEY",

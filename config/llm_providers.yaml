@@ -4,7 +4,7 @@
 # 1) Add (or reuse) a provider under `providers`.
 # 2) Add a model under `models` and reference the provider name.
 # 3) Use the model key in input config `llms_used`. The GUI discovers provider
-#    models live and does not display these static custom entries.
+#    models live and also displays configured aliases.
 #
 # You can override this file path with:
 #   SPEC2CODE_LLM_CONFIG=/path/to/llm_providers.yaml
@@ -29,4 +29,14 @@ providers:
     base_url: https://api.openai.com/v1
     api_key_env: OPENAI_API_KEY
 
-models: {}
+  openrouter_default:
+    type: openai-compatible
+    base_url: https://openrouter.ai/api/v1
+    base_url_env: OPENROUTER_BASE_URL
+    api_key_env: OPENROUTER_API_KEY
+
+models:
+  openai/gpt-6.1-sol:
+    provider: openai_default
+    model: gpt-6.1-sol
+    max_completion_tokens: 32768

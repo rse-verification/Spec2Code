@@ -7,6 +7,17 @@ from spec2code.core.llm_output_parser import ModelOutputError, extract_llm_respo
 
 pytestmark = pytest.mark.unit
 
+
+def test_empty_reasoning_response_retains_finish_reason_and_usage():
+    payload = {"provider": "openai-compatible", "model": "gpt-6.1-sol", "response": {
+        "choices": [{"finish_reason": "length", "message": {"content": ""}}],
+        "usage": {"completion_tokens": 4096, "completion_tokens_details": {"reasoning_tokens": 4096}},
+    }}
+    with pytest.raises(ModelOutputError, match="Completion token limit reached") as caught:
+        extract_llm_response_info(SimpleNamespace(text=lambda: "", json=lambda: payload))
+    assert caught.value.response_metadata["finish_reason"] == "length"
+    assert caught.value.response_metadata["usage"]["completion_tokens_details"]["reasoning_tokens"] == 4096
+
 C = 'const char *s = "END_C";\nint step(void) { return 42; }'
 H = "int step(void);"
 JSON = json.dumps({"c": C, "h": H, "model": "fixture-model"})

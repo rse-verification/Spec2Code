@@ -141,6 +141,17 @@
                 </div>
               </details>
 
+              <details class="panel provider-card" data-provider="openrouter" style="--provider-accent:#b8a4ff">
+                <summary><div class="provider-head"><div class="provider-title"><span class="provider-mark">OR</span><h3>OpenRouter</h3></div><span id="openrouterApiKeyStatus" class="secret-state">Not configured</span></div></summary>
+                <div class="provider-body">
+                  <p class="hint">Use models from multiple providers through your OpenRouter account.</p>
+                  <label for="openrouterApiKey">API key</label>
+                  <div class="secret-row"><input id="openrouterApiKey" type="password" placeholder="Leave blank to keep current key" autocomplete="new-password" /><button class="secret-clear" type="button" data-clear-target="openrouterApiKey" data-clear-field="openrouterClearApiKey" aria-pressed="false">Clear key</button></div>
+                  <input id="openrouterClearApiKey" type="checkbox" class="hidden" />
+                  <div class="provider-actions"><button class="test-btn" type="button" data-test-provider="openrouter">Test saved connection</button><span id="openrouterTestStatus" class="test-result" role="status"></span></div>
+                </div>
+              </details>
+
               <details class="panel provider-card" data-provider="anthropic" style="--provider-accent:#d9a47d">
                 <summary><div class="provider-head"><div class="provider-title"><span class="provider-mark">AN</span><h3>Anthropic</h3></div><span id="anthropicApiKeyStatus" class="secret-state">Not configured</span></div></summary>
                 <div class="provider-body">

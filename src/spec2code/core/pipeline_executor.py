@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 import hashlib
+import copy
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
@@ -14,6 +15,7 @@ from spec2code.core.spec_injection import _inject_module_state_constants
 from spec2code.pipeline_modules.filesystem_io import copy_files, export_json, write_file
 from spec2code.pipeline_modules.runtime import Runtime
 from spec2code.pipeline_modules.config_loader import PreparedConfig
+from spec2code.pipeline_modules.critics.outcomes import is_repairable
 
 
 def _now_stamp() -> str:
@@ -143,7 +145,7 @@ def _format_diagnostic_payload_for_llm(diagnostic_payload: Dict[str, Any]) -> st
         tool = str(critic.get("tool") or f"critic_{index}")
         lines.extend(["", f"{index}. {tool}"])
 
-        for key in ("summary", "findings", "metrics", "raw_output"):
+        for key in ("outcome", "reason", "summary", "findings", "metrics", "raw_output"):
             value = critic.get(key)
             if not value:
                 continue
@@ -185,7 +187,10 @@ def _build_repair_prompt(
     critics_results = list(attempt_entry.get("critics_results") or [])
     failed_critics = [
         r for r in critics_results
-        if isinstance(r, dict) and not bool(r.get("success", False))
+        if isinstance(r, dict) and (
+            is_repairable(r)
+            or ("outcome" not in r and not bool(r.get("success", False)))
+        )
     ]
 
     diagnostic_payload: Dict[str, Any] = {
@@ -196,7 +201,7 @@ def _build_repair_prompt(
     }
 
     # Extract diagnostics from critic results
-    keep = ("tool", "summary", "findings", "metrics")
+    keep = ("tool", "outcome", "reason", "summary", "findings", "metrics", "raw_output")
 
     critic_diagnostics: List[Dict] = []
     for critic in failed_critics:
@@ -256,6 +261,8 @@ def _build_repair_prompt(
         "",
         "Produce a corrected implementation that satisfies the original specification.",
         "Modify only what is necessary to resolve the reported verification failures.",
+        "A proof-goal timeout means the property is unproved, not necessarily false. Review the reported goals and implementation.",
+        "Do not weaken or change the supplied requirements, contracts, or input headers.",
         "Return only the corrected implementation using the original output format."
     ])
 
@@ -272,11 +279,15 @@ class PreparedPipelineConfig:
     settings: PipelineSettings
 
 
-def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None:
+def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> bool:
     """
     Runs a pipeline from a PreparedConfig produced by config_loader.load_and_prepare_configs().
 
     Writes final results to llm_name/sample_xxx/ and intermediate attempts to llm_name/sample_xxx/attempt_xxx/
+
+    Returns True only when at least one sample was evaluated and every final
+    sample passed its selected critics. Intermediate repair failures do not
+    affect that final verdict.
 
     Expected fields on `prep` (PreparedConfig):
       - name, case_study, selected_prompt_template, llms_used, n_programs_generated
@@ -290,6 +301,18 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
     """
 
     cfg = prep
+    # Capture the effective, non-secret pipeline configuration, not provider
+    # credentials/runtime environment. It can be loaded directly by Run again.
+    configuration = copy.deepcopy(getattr(cfg, "raw_config", {}))
+    for key in ("name", "case_study", "selected_prompt_template", "llms_used", "n_programs_generated", "max_generation_iterations", "output_folder", "natural_spec_path", "interface_path", "headers_dir", "include_dirs", "headers_manifest", "temperature", "critics", "critic_options", "critic_context", "timeout_s", "debug", "copy_headers_to_output"):
+        if hasattr(cfg, key):
+            configuration[key] = copy.deepcopy(getattr(cfg, key))
+    verification = configuration.get("critic_options", {}).get("framac-wp", {}).get("verification_header_template_path")
+    if verification:
+        configuration["verification_header_path"] = verification
+    if configuration.get("natural_spec_path") and configuration.get("interface_path"):
+        configuration.pop("project", None)
+        configuration.pop("project_dir", None)
 
     _log("=" * 70)
     _log(f"Pipeline start: {cfg.name}")
@@ -334,6 +357,8 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
     )
 
     start_time_total = time.perf_counter()
+    all_samples_passed = True
+    sample_count = 0
 
     llm_outputs: Dict[str, Any] = {}
     llm_outputs.update(case_study_inputs)
@@ -417,12 +442,13 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
                     except Exception as e:
                         print(f"Warning: failed to copy interface spec from {interface_path} to {attempt_dir}: {e}")
 
+                invocation_start = time.perf_counter()
                 output_llm = runtime.llms_available[llm_name].prompt(
                     repair_prompt,
                     stream=False,
                     temperature=cfg.temperature,
                 )
-
+                invocation_elapsed = time.perf_counter() - invocation_start
 
 
                 try:
@@ -430,7 +456,10 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
                 except ModelOutputError as exc:
                     entry = {
                         "error": str(exc),
+                        "error_type": "model_output",
+                        "critics_repairable": True,
                         "raw_output": exc.raw_output,
+                        "response_metadata": exc.response_metadata,
                         "critics_success": False,
                         "verify_success": False,
                         "critics_results": [],
@@ -439,6 +468,8 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
                 if not entry.get("exact_model_used") or entry["exact_model_used"] == "unknown":
                     entry["exact_model_used"] = llm_name
                 entry["filled_prompt"] = repair_prompt
+                entry["configuration"] = configuration
+                entry["sample_index"] = i
                 entry["generation_iteration"] = gen_iter
 
                 if "error" not in entry:
@@ -478,6 +509,7 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
                     )
 
                 elapsed_attempt = time.perf_counter() - start_time_attempt
+                entry["llm_invocation_elapsed_s"] = invocation_elapsed
                 entry["total_elapsed_time_attempt"] = elapsed_attempt
                 entry["max_generation_iterations"] = max_generation_iterations
 
@@ -485,6 +517,13 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
                 if bool(entry.get("critics_success", False)):
                     entry["generation_stop_reason"] = "all_critics_passed"
                     stop = True
+                elif entry.get("critics_repairable") is False:
+                    entry["generation_stop_reason"] = (
+                        "no_critics_selected" if not entry.get("critics_results") and entry.get("critics_outcome") == "skipped"
+                        else "critic_infrastructure_failure"
+                    )
+                    stop = True
+                    _log(f"  Automatic repair stopped: {entry['generation_stop_reason']}; inspect critic outcomes and diagnostics.")
                 elif gen_iter >= max_generation_iterations - 1:
                     entry["generation_stop_reason"] = "max_generation_iterations_reached"
                     stop = True
@@ -501,10 +540,21 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
                 attempt_history.append({
                     "generation_iteration": gen_iter,
                     "total_elapsed_time_attempt": elapsed_attempt,
+                    "llm_invocation_elapsed_s": invocation_elapsed,
                     "critics_success": entry.get("critics_success"),
+                    "critics_outcome": entry.get("critics_outcome"),
                     "error": entry.get("error"),
+                    "error_type": entry.get("error_type"),
+                    "response_metadata": entry.get("response_metadata"),
                     "critics_results": [
-                        {key: result[key] for key in ("tool", "success", "score", "elapsed_time_s") if key in result}
+                        {
+                            **{key: result[key] for key in ("tool", "success", "score", "outcome", "reason", "repairable", "elapsed_time_s") if key in result},
+                            "finding_count": len(result.get("findings") or []),
+                            "finding_counts": {
+                                severity: sum(f.get("severity") == severity for f in (result.get("findings") or []))
+                                for severity in ("error", "warning", "info")
+                            },
+                        }
                         for result in entry.get("critics_results", [])
                     ],
                 })
@@ -528,6 +578,8 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
             entry["max_generation_iterations"] = max_generation_iterations
             entry["generation_attempt_count"] = attempts_made
             entry["generation_attempts"] = attempt_history
+            sample_count += 1
+            all_samples_passed = all_samples_passed and entry.get("critics_success") is True
             _log(
                 f"  [program {i+1}/{cfg.n_programs_generated}] done in {_fmt_duration(elapsed_program)} "
                 f"| avg {_fmt_duration(avg_program)} | eta {_fmt_duration(eta_programs)}"
@@ -544,7 +596,9 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> None
     total_elapsed = time.perf_counter() - start_time_total
     llm_outputs["total_elapsed_time"] = total_elapsed
     export_json(os.path.join(cfg.output_folder, "output_pipeline.json"), llm_outputs)
+    export_json(os.path.join(cfg.output_folder, "config.json"), [configuration])
 
     _log("=" * 70)
     _log(f"Pipeline done: {cfg.name} in {_fmt_duration(total_elapsed)}")
     _log("=" * 70)
+    return sample_count > 0 and all_samples_passed

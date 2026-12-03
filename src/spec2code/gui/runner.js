@@ -1,734 +1,291 @@
-const templatePath = document.getElementById("templatePath");
-const templateSuggestions = document.getElementById("templateSuggestions");
-const modelsSelect = document.getElementById("modelsSelect");
-const nPrograms = document.getElementById("nPrograms");
-const temperature = document.getElementById("temperature");
-const templateMaxIterations = document.getElementById("templateMaxIterations");
-const projectSelect = document.getElementById("projectSelect");
-const projectSummary = document.getElementById("projectSummary");
-const refreshProjectsBtn = document.getElementById("refreshProjectsBtn");
-const importProjectZipBtn = document.getElementById("importProjectZipBtn");
-const importProjectFolderBtn = document.getElementById("importProjectFolderBtn");
-const projectZipInput = document.getElementById("projectZipInput");
-const projectFolderInput = document.getElementById("projectFolderInput");
-const projectFilesInput = document.getElementById("projectFilesInput");
-const projectImportReview = document.getElementById("projectImportReview");
-let pendingProjectFiles = [];
-const projectRunName = document.getElementById("projectRunName");
-const projectPrograms = document.getElementById("projectPrograms");
-const projectTemperature = document.getElementById("projectTemperature");
-const projectMaxIterations = document.getElementById("projectMaxIterations");
-const projectOutputFolder = document.getElementById("projectOutputFolder");
-const projectNaturalSpecPath = document.getElementById("projectNaturalSpecPath");
-const projectInterfacePath = document.getElementById("projectInterfacePath");
-const projectVerificationHeaderPath = document.getElementById("projectVerificationHeaderPath");
-const projectIncludeDirs = document.getElementById("projectIncludeDirs");
-const projectHeadersDir = document.getElementById("projectHeadersDir");
-const projectHeadersManifest = document.getElementById("projectHeadersManifest");
-const projectCriticsCatalog = document.getElementById("projectCriticsCatalog");
+"use strict";
+const el = (id) => document.getElementById(id);
+const api = window.Spec2CodeFiles;
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const fresh = () => ({ name: "new-run", case_study: "custom", selected_prompt_template: "zero-shot", llms_used: [], n_programs_generated: 1, max_generation_iterations: 1, temperature: 0.7, critics: ["compile"], critic_options: {}, headers_manifest: {}, include_dirs: [], output_folder: "output/test_runs/custom" });
+let configs = [fresh()], active = 0, baseDir = "", saved = null, dirty = false, rawDirty = false, ready = false;
+let modelPayload = { providers: [], all_models: [] }, projects = [], library = [], pendingUpload = null, uploadName = "", uploadFilename = "";
+const criticsUi = window.Spec2CodeCriticsUI.create({ container: el("criticsCatalog"), idPrefix: "runner-opt", pipeline: true, onChange: () => { if (ready) changed(); } });
 
-const customName = document.getElementById("customName");
-const customCaseStudy = document.getElementById("customCaseStudy");
-const customPromptTemplate = document.getElementById("customPromptTemplate");
-const customPrograms = document.getElementById("customPrograms");
-const customTemperature = document.getElementById("customTemperature");
-const customMaxIterations = document.getElementById("customMaxIterations");
-const customOutputFolder = document.getElementById("customOutputFolder");
-const customNaturalSpecPath = document.getElementById("customNaturalSpecPath");
-const customInterfacePath = document.getElementById("customInterfacePath");
-const customVerificationHeaderPath = document.getElementById("customVerificationHeaderPath");
-const rowCustomVerificationHeader = document.getElementById("rowCustomVerificationHeader");
-const customIncludeDirs = document.getElementById("customIncludeDirs");
-const customHeadersDir = document.getElementById("customHeadersDir");
-const customHeadersManifest = document.getElementById("customHeadersManifest");
-const customConfig = document.getElementById("customConfig");
-const customCriticsCatalog = document.getElementById("customCriticsCatalog");
-
-const templateModeBox = document.getElementById("templateModeBox");
-const customModeBox = document.getElementById("customModeBox");
-const projectModeBox = document.getElementById("projectModeBox");
-const modeProject = document.getElementById("modeProject");
-const modeTemplate = document.getElementById("modeTemplate");
-const modeCustom = document.getElementById("modeCustom");
-const modelsLoading = document.getElementById("modelsLoading");
-const refreshModelsBtn = document.getElementById("refreshModelsBtn");
-const modelsNote = document.getElementById("modelsNote");
-const modelsDiagnostics = document.getElementById("modelsDiagnostics");
-const runBtn = document.getElementById("runBtn");
-const statusBox = document.getElementById("status");
-const reportLink = document.getElementById("reportLink");
-const logBox = document.getElementById("logBox");
-
-const filePickerModal = document.getElementById("filePickerModal");
-const pickerSearch = document.getElementById("pickerSearch");
-const pickerList = document.getElementById("pickerList");
-const pickerClose = document.getElementById("pickerClose");
-
-let mode = "project";
-let _modelsPayload = { models: [], all_models: [], note: "" };
-let _projects = [];
-let pickerState = { targetId: "", kind: "file", ext: "", append: false };
-
-async function fetchJson(url, options) {
-  const res = await fetch(url, options);
-  const text = await res.text();
-  let data;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch (_e) {
-    throw new Error(`Non-JSON response from ${url}: ${String(text).slice(0, 120)}`);
-  }
-  if (!res.ok) {
-    throw new Error((data && data.error) || `${url} failed (${res.status})`);
-  }
-  return data;
-}
-
-const criticsUi = window.Spec2CodeCriticsUI.create({
-  container: customCriticsCatalog,
-  idPrefix: "runner-opt",
-  onChange: (payload) => {
-    refreshCriticDependentFields(payload.critics || []);
-    if (mode === "custom") syncCustomPreview();
-  },
-});
-
-const projectCriticsUi = window.Spec2CodeCriticsUI.create({
-  container: projectCriticsCatalog,
-  idPrefix: "project-opt",
-});
-
-function refreshCriticDependentFields(critics) {
-  const enabled = new Set(Array.isArray(critics) ? critics : []);
-  const usesFrama = enabled.has("framac-wp");
-
-  if (rowCustomVerificationHeader) {
-    rowCustomVerificationHeader.classList.toggle("disabled", !usesFrama);
-    rowCustomVerificationHeader.querySelectorAll("input,button,select").forEach((el) => {
-      el.disabled = !usesFrama;
-    });
+function status(text, ok = true) { el("status").textContent = text; el("status").className = `status ${ok ? "ok" : "err"}`; el("executionStatus").textContent = text; if (!ok && el("saveConfigDialog").open) el("saveConfigError").textContent = text; if (!ok && el("configBaseDialog").open) el("configBaseError").textContent = text; }
+function setRunnerTab(name) {
+  for (const tab of ["configuration", "execution"]) {
+    const selected = name === tab;
+    el(`${tab}Panel`).hidden = !selected;
+    el(`${tab}Tab`).setAttribute("aria-selected", String(selected));
+    el(`${tab}Tab`).tabIndex = selected ? 0 : -1;
   }
 }
-
-function splitCsv(s) {
-  return String(s || "")
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean);
+function setRunBusy(busy) {
+  el("runBtn").disabled = busy;
+  el("runBtn").setAttribute("aria-busy", String(busy));
+  el("runButtonText").textContent = busy ? "Running…" : "Run pipeline";
+  el("runSpinner").hidden = !busy;
+  el("executionSpinner").hidden = !busy;
 }
-
-function selectedModels() {
-  return Array.from(modelsSelect.querySelectorAll("input:checked:not(:disabled)")).map((o) => o.value);
-}
-
-function setStatus(text, ok) {
-  statusBox.textContent = text;
-  statusBox.classList.remove("ok", "err");
-  statusBox.classList.add(ok ? "ok" : "err");
-}
-
-function setMode(nextMode) {
-  mode = nextMode;
-  const isTemplate = mode === "template";
-  const isProject = mode === "project";
-  templateModeBox.classList.toggle("hidden", !isTemplate);
-  projectModeBox.classList.toggle("hidden", !isProject);
-  customModeBox.classList.toggle("hidden", mode !== "custom");
-  modeProject.classList.toggle("active", isProject);
-  modeTemplate.classList.toggle("active", isTemplate);
-  modeCustom.classList.toggle("active", mode === "custom");
-  if (mode === "custom") syncCustomPreview();
-}
-
-function renderProjectSummary() {
-  const project = _projects.find((item) => item.id === projectSelect.value);
-  if (!project) {
-    projectSummary.textContent = "No managed projects yet. Import a project ZIP to begin.";
-    return;
-  }
-  if (!project.ready) {
-    projectSummary.textContent = project.error || `Incomplete project: missing ${(project.missing || []).join(", ")}.`;
-    return;
-  }
-  const headerCount = Object.keys(project.prompt_headers || {}).length;
-  projectSummary.replaceChildren();
-  [["Requirements", project.spec], ["Interface", project.interface], ["Headers", `${project.headers} (${headerCount} prompt headers)`], ["Verification", project.verification_header || "Not selected"]].forEach(([role, path]) => {
-    const row = document.createElement("div");
-    row.textContent = `${role}: ${path}`;
-    projectSummary.appendChild(row);
-  });
-}
-
-async function loadProjects(selectId = "") {
-  const data = await fetchJson("/api/projects", { cache: "no-store" });
-  _projects = Array.isArray(data.projects) ? data.projects : [];
-  const previous = selectId || projectSelect.value;
-  projectSelect.innerHTML = "";
-  _projects.forEach((project) => {
-    const option = document.createElement("option");
-    option.value = project.id;
-    option.textContent = `${project.id}${project.ready ? "" : " (incomplete)"}`;
-    option.disabled = !project.ready;
-    option.selected = project.id === previous;
-    projectSelect.appendChild(option);
-  });
-  if (!projectSelect.value) {
-    const firstReady = _projects.find((project) => project.ready);
-    if (firstReady) projectSelect.value = firstReady.id;
-  }
-  renderProjectSummary();
-}
-
-function buildProjectConfigObject() {
-  const project = projectSelect.value;
-  if (!project) throw new Error("Import or select a ready project first.");
-  const criticPayload = projectCriticsUi.collect();
-  const programs = Number(projectPrograms.value || 1);
-  const repairIterations = Number(projectMaxIterations.value || 0);
-  if (!Number.isInteger(programs) || programs < 1) throw new Error("Programs per model must be an integer of at least 1.");
-  if (!Number.isInteger(repairIterations) || repairIterations < 0) throw new Error("Repair iterations must be a non-negative integer.");
-  const cfg = {
-    project,
-    name: (projectRunName.value || `${project}-run`).trim(),
-    selected_prompt_template: "zero-shot",
-    llms_used: selectedModels(),
-    n_programs_generated: programs,
-    max_generation_iterations: repairIterations + 1,
-    temperature: Number(projectTemperature.value || 0.7),
-    critics: criticPayload.critics,
-    critic_options: criticPayload.critic_options,
-  };
-  const overrides = [
-    ["output_folder", projectOutputFolder.value],
-    ["natural_spec_path", projectNaturalSpecPath.value],
-    ["interface_path", projectInterfacePath.value],
-    ["verification_header_path", projectVerificationHeaderPath.value],
-    ["headers_dir", projectHeadersDir.value],
-  ];
-  overrides.forEach(([key, value]) => {
-    if (String(value || "").trim()) cfg[key] = String(value).trim();
-  });
-  if (projectIncludeDirs.value.trim()) cfg.include_dirs = splitCsv(projectIncludeDirs.value);
-  if (projectHeadersManifest.value.trim()) {
-    const manifest = JSON.parse(projectHeadersManifest.value);
-    if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
-      throw new Error("Prompt headers manifest must be a JSON object.");
+["configuration", "execution"].forEach((tab) => {
+  el(`${tab}Tab`).onclick = () => setRunnerTab(tab);
+  el(`${tab}Tab`).onkeydown = (event) => {
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      const target = event.key === "Home" ? "configuration" : event.key === "End" ? "execution" : tab === "configuration" ? "execution" : "configuration";
+      setRunnerTab(target); el(`${target}Tab`).focus();
     }
-    cfg.headers_manifest = manifest;
-  }
-  return cfg;
-}
-
-async function importProject(payload) {
-  setStatus("Importing project...", true);
-  const data = await fetchJson("/api/projects/import", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
+  };
+});
+el("expandLogBtn").onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await el("executionPanel").requestFullscreen();
+  } catch (_) { status("Full screen is unavailable in this browser; the log remains expanded.", false); }
+};
+document.addEventListener("fullscreenchange", () => { el("expandLogBtn").textContent = document.fullscreenElement ? "Exit full screen" : "Full screen"; });
+function identity() { el("configIdentity").textContent = `${saved?.name || "Unsaved configuration"}${dirty ? " · modified" : ""}`; }
+function syncJson() { if (!rawDirty) el("configJson").value = JSON.stringify(configs, null, 2); identity(); }
+function fieldNumber(id, fallback) { return el(id).value === "" ? fallback : Number(el(id).value); }
+function commit() {
+  const cfg = configs[active];
+  document.querySelectorAll("[data-config-key]").forEach((field) => {
+    const key = field.dataset.configKey;
+    if (field.type === "number") cfg[key] = fieldNumber(field.id, key === "temperature" ? 0.7 : 1);
+    else if (field.value.trim()) cfg[key] = field.value.trim();
+    else delete cfg[key];
   });
-  await loadProjects(data.project.id);
-  setStatus(`Imported project '${data.project.id}'.`, true);
+  cfg.max_generation_iterations = fieldNumber("configRepairs", 0) + 1;
+  cfg.include_dirs = el("configIncludeDirs").value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const manifest = JSON.parse(el("configHeadersManifest").value || "{}");
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw new Error("Prompt headers must be a JSON object.");
+  cfg.headers_manifest = manifest;
+  Object.assign(cfg, criticsUi.collect());
 }
-
-async function loadTemplates() {
-  const data = await fetchJson("/api/templates");
-  const templates = Array.isArray(data.templates) ? data.templates : [];
-  if (templateSuggestions) templateSuggestions.innerHTML = "";
-  templates.forEach((tpl) => {
-    if (!templateSuggestions) return;
-    const opt = document.createElement("option");
-    opt.value = tpl;
-    templateSuggestions.appendChild(opt);
-  });
-  const shutdown = templates.find((x) => x.includes("shutdown-algorithm"));
-  if (templatePath && shutdown && !String(templatePath.value || "").trim()) {
-    templatePath.value = shutdown;
+function changed() { try { commit(); dirty = true; renderDefinitions(); syncJson(); } catch (error) { status(error.message, false); } }
+function renderDefinitions() { el("runDefinition").replaceChildren(...configs.map((cfg, index) => new Option(cfg.name || `Run ${index + 1}`, String(index)))); el("runDefinition").value = String(active); el("runDefinitionCount").textContent = `${configs.length} run definition${configs.length === 1 ? "" : "s"}`; }
+function renderEditor() {
+  ready = false;
+  const cfg = configs[active];
+  document.querySelectorAll("[data-config-key]").forEach((field) => { field.value = cfg[field.dataset.configKey] ?? (field.dataset.configKey === "temperature" ? 0.7 : field.dataset.configKey === "n_programs_generated" ? 1 : ""); field.title = field.value; });
+  el("configVerification").value = cfg.verification_header_path ?? cfg.critic_options?.["framac-wp"]?.verification_header_template_path ?? "";
+  el("configRepairs").value = Math.max(1, Number(cfg.max_generation_iterations ?? 1)) - 1;
+  el("configIncludeDirs").value = (cfg.include_dirs || []).join("\n");
+  el("configHeadersManifest").value = JSON.stringify(cfg.headers_manifest || {}, null, 2);
+  criticsUi.apply({ ...cfg, critics: cfg.critics ?? ["compile"] });
+  renderDefinitions(); renderModels(); syncJson(); ready = true;
+}
+function canReplace() { return !dirty && !rawDirty || window.confirm("Replace unsaved configuration changes?"); }
+async function applyData(data, metadata = null) {
+  configs = clone(data); active = 0; saved = metadata; dirty = false; rawDirty = false;
+  renderEditor(); status("Configuration loaded. All run definitions and options are available.");
+  if (configs[0].llms_used?.length) el("modelBrowser").open = false;
+}
+async function load(payload, metadata) {
+  const data = await api.json("/api/configurations/load", payload);
+  baseDir = data.base_dir;
+  await applyData(data.configurations, metadata ? { ...metadata, path: data.path, revision: data.revision } : null);
+  if (data.auto_base_resolved) status("Configuration loaded. Its directory was detected automatically.");
+  pendingUpload = null; el("configBaseDialog").close(); el("configLibrary").classList.add("hidden");
+}
+async function loadLibrary() {
+  const data = await api.json("/api/configurations"); library = data.configurations || [];
+  baseDir ||= data.base_dir || "";
+  el("savedConfigSelect").replaceChildren(new Option("Choose a saved config or template", ""), ...library.map((item, i) => new Option(`${item.name} · ${item.kind}`, String(i))));
+}
+function checkEditor() {
+  if (rawDirty) throw new Error("Apply or discard the JSON edits before saving or running.");
+  commit();
+  for (const cfg of configs) {
+    if (!Number.isInteger(cfg.n_programs_generated) || cfg.n_programs_generated < 1) throw new Error("Programs per model must be an integer of at least 1.");
+    if (!Number.isInteger(cfg.max_generation_iterations) || cfg.max_generation_iterations < 1) throw new Error("Repair iterations must be a non-negative integer.");
+    if (!Number.isFinite(cfg.temperature) || cfg.temperature < 0) throw new Error("Temperature must be a non-negative number.");
   }
 }
-
-function formatModelLabel(name) {
-  const s = String(name || "");
-  if (!s.startsWith("bedrock-profile/")) return s;
-  const raw = s.slice("bedrock-profile/".length);
-  const marker = ":inference-profile/";
-  const idx = raw.indexOf(marker);
-  if (idx === -1) return s;
-  const regionPart = raw.slice(0, idx);
-  const profileId = raw.slice(idx + marker.length);
-  const region = regionPart.split(":")[3] || "aws";
-  return `bedrock-profile/${region}/${profileId}`;
+async function canonical() { checkEditor(); return api.json("/api/configurations/load", { configurations: configs, base_dir: baseDir || undefined }); }
+async function saveConfig(name, revision) {
+  checkEditor();
+  const data = await api.json("/api/configurations/save", { name, revision, configurations: configs, base_dir: baseDir || undefined });
+  configs = data.configurations; saved = { name: data.name, path: data.path, revision: data.revision, kind: "saved" }; dirty = false;
+  renderEditor(); await loadLibrary(); el("saveConfigDialog").close(); status(`Saved '${data.name}'.`);
 }
+function openSaveAs() { el("savedConfigName").value = saved?.name || configs[active].name || "configuration"; el("saveConfigError").textContent = ""; el("saveConfigDialog").showModal(); }
+function action(handler) { return async (event) => { try { await handler(event); } catch (error) { status(error.message, false); } }; }
 
-function renderModels() {
-  const selected = new Set(selectedModels());
-  modelsSelect.innerHTML = "";
-  const groups = Array.isArray(_modelsPayload.providers) ? _modelsPayload.providers : [];
-  const appendModel = (parent, model) => {
-    const name = typeof model === "string" ? model : model.name;
-    if (!name) return;
-    const row = document.createElement("label");
-    row.className = "model-choice";
-    const opt = document.createElement("input");
-    opt.type = "checkbox";
-    opt.value = name;
-    opt.disabled = typeof model === "object" && model.ready === false;
-    const description = document.createElement("span");
-    description.textContent = formatModelLabel(name);
-    if (model.reason) {
-      const reason = document.createElement("small");
-      reason.textContent = model.reason;
-      description.appendChild(reason);
+// Open the browser's OS file picker directly from the click gesture. In a
+// Windows browser this is the Windows picker, even when the server is in WSL.
+el("loadConfigBtn").onclick = () => { el("configLibrary").classList.add("hidden"); el("configFileInput").click(); };
+el("savedConfigsBtn").onclick = action(async () => { el("configLibrary").classList.toggle("hidden"); await loadLibrary(); });
+el("closeConfigLibrary").onclick = () => el("configLibrary").classList.add("hidden");
+el("newConfigBtn").onclick = () => { if (canReplace()) applyData([fresh()]); };
+el("loadSavedConfigBtn").onclick = action(async () => { const item = library[Number(el("savedConfigSelect").value)]; if (!el("savedConfigSelect").value || !item) throw new Error("Choose a configuration."); if (canReplace()) await load({ path: item.path }, item); });
+el("loadPathConfigBtn").onclick = action(async () => { if (canReplace()) await load({ path: el("configPath").value }); });
+el("configFileInput").onchange = action(async () => {
+  try {
+    const file = el("configFileInput").files[0]; if (!file || !canReplace()) return;
+    uploadName = file.name.replace(/\.json$/i, "");
+    uploadFilename = file.name;
+    pendingUpload = JSON.parse(await file.text());
+    try { await load({ configurations: pendingUpload, filename: uploadFilename }, { name: uploadName, kind: "upload" }); }
+    catch (error) {
+      if (!error.data?.needs_base_dir) throw error;
+      el("configBaseDir").value = ""; el("configBaseError").textContent = "";
+      const matches = error.data.base_candidates || [];
+      el("configBaseChoices").hidden = !matches.length;
+      el("configBaseSelect").replaceChildren(new Option("Choose a matching location", ""), ...matches.map((match) => new Option(match.label, match.directory)));
+      el("configBaseGuidance").textContent = matches.length ? "Choose the matching config location below, or paste its folder path." : "The config was not found in the server's input/workspace directories. Paste its Windows folder path; no /mnt/c conversion is needed.";
+      el("configBaseDialog").showModal();
     }
-    row.title = name;
-    row.dataset.model = name.toLowerCase();
-    opt.checked = !opt.disabled && selected.has(name);
-    opt.addEventListener("change", updateModelSelection);
-    row.append(opt, description);
-    parent.appendChild(row);
-  };
-
-  if (groups.length) {
-    groups.forEach((group) => {
-      const optgroup = document.createElement("fieldset");
-      const legend = document.createElement("legend");
-      legend.textContent = group.label || group.id || "Models";
-      optgroup.appendChild(legend);
-      (group.models || []).forEach((model) => appendModel(optgroup, model));
-      modelsSelect.appendChild(optgroup);
-    });
-  } else {
-    (_modelsPayload.all_models || _modelsPayload.models || []).forEach((name) => appendModel(modelsSelect, name));
-  }
-
-  if (modelsNote) {
-    const note = String(_modelsPayload.note || "").trim();
-    modelsNote.textContent = note;
-    if (modelsDiagnostics) modelsDiagnostics.classList.toggle("hidden", !note);
-  }
-  updateModelSelection();
-  filterModels();
-}
-
-function updateModelSelection() {
-  const selected = selectedModels();
-  const available = modelsSelect.querySelectorAll("input:not(:disabled)").length;
-  document.getElementById("modelSelectionSummary").textContent = selected.length
-    ? `${selected.length} selected: ${selected.map(formatModelLabel).join(", ")}`
-    : available ? `${available} selectable models. Select at least one; selections are kept while filtering.` : "No text-generation models available. Check Provider settings and discovery details, then refresh.";
-  if (mode === "custom") syncCustomPreview();
-}
-
-function filterModels() {
-  const query = document.getElementById("modelSearch").value.trim().toLowerCase();
-  modelsSelect.querySelectorAll(".model-choice").forEach((row) => { row.hidden = !row.dataset.model.includes(query); });
-  modelsSelect.querySelectorAll("fieldset").forEach((group) => { group.hidden = !group.querySelector(".model-choice:not([hidden])"); });
-}
-document.getElementById("modelSearch").addEventListener("input", filterModels);
-
-async function loadModels(force = false) {
-  if (modelsLoading) modelsLoading.classList.remove("hidden");
-  try {
-    const q = force ? "?force=1" : "";
-    const data = await fetchJson(`/api/models${q}`);
-    _modelsPayload = data || _modelsPayload;
-    renderModels();
-  } finally {
-    if (modelsLoading) modelsLoading.classList.add("hidden");
-  }
-}
-
-function setFieldValue(targetId, value, append) {
-  const el = document.getElementById(targetId);
-  if (!el) return;
-  if (!append) {
-    el.value = value;
-    if (mode === "custom") syncCustomPreview();
-    return;
-  }
-  const parts = splitCsv(el.value);
-  if (!parts.includes(value)) parts.push(value);
-  el.value = parts.join(", ");
-  if (mode === "custom") syncCustomPreview();
-}
-
-function closePicker() {
-  filePickerModal.classList.add("hidden");
-  filePickerModal.setAttribute("aria-hidden", "true");
-}
-
-async function renderPickerEntries() {
-  const q = (pickerSearch.value || "").trim();
-  const params = new URLSearchParams();
-  params.set("kind", pickerState.kind || "file");
-  if (q) params.set("q", q);
-  if (pickerState.ext) params.set("ext", pickerState.ext);
-  params.set("limit", "300");
-
-  const res = await fetch(`/api/files?${params.toString()}`);
-  const data = await res.json();
-  const entries = Array.isArray(data.entries) ? data.entries : [];
-
-  pickerList.innerHTML = "";
-  if (!entries.length) {
-    const empty = document.createElement("div");
-    empty.className = "hint";
-    empty.textContent = "No matches.";
-    pickerList.appendChild(empty);
-    return;
-  }
-
-  entries.forEach((entry) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "picker-item";
-    btn.textContent = entry;
-    btn.addEventListener("click", () => {
-      setFieldValue(pickerState.targetId, entry, pickerState.append);
-      closePicker();
-    });
-    pickerList.appendChild(btn);
-  });
-}
-
-async function openPicker({ targetId, kind, ext, append }) {
-  pickerState = { targetId, kind: kind || "file", ext: ext || "", append: !!append };
-  pickerSearch.value = "";
-  document.getElementById("pickerUpload").hidden = pickerState.kind !== "file";
-  filePickerModal.classList.remove("hidden");
-  filePickerModal.setAttribute("aria-hidden", "false");
-  await renderPickerEntries();
-  pickerSearch.focus();
-}
-
-async function tryNativePicker({ targetId, kind, ext, append }) {
-  const res = await fetch("/api/native-pick", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ kind: kind || "file", ext: ext || "" }),
-  });
-  let data = null;
-  try {
-    data = await res.json();
-  } catch (_e) {
-    return "error";
-  }
-  if (!res.ok || !data || !data.ok) return "error";
-  if (data.cancelled) return "cancelled";
-  if (!data.path) return "error";
-  setFieldValue(targetId, data.path, !!append);
-  return "picked";
-}
-
-function fileToBase64(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const res = String(reader.result || "");
-        const comma = res.indexOf(",");
-        resolve(comma >= 0 ? res.slice(comma + 1) : res);
-      } catch (e) {
-        reject(e);
-      }
-    };
-    reader.onerror = () => reject(reader.error || new Error("Failed to read file"));
-    reader.readAsDataURL(file);
-  });
-}
-
-async function tryBrowserPicker({ targetId, kind, ext, append }) {
-  if ((kind || "file") !== "file") return "unsupported";
-
-  const input = document.createElement("input");
-  input.type = "file";
-  const accept = String(ext || "")
-    .split(",")
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .join(",");
-  if (accept) input.accept = accept;
-
-  const file = await new Promise((resolve) => {
-    input.addEventListener("cancel", () => resolve(null), { once: true });
-    input.addEventListener("change", () => {
-      resolve((input.files && input.files[0]) || null);
-    }, { once: true });
-    input.click();
-  });
-
-  if (!file) return "cancelled";
-  const content_b64 = await fileToBase64(file);
-  const data = await fetchJson("/api/upload-picker-file", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename: file.name || "picked_file", content_b64 }),
-  });
-  if (!data || !data.ok || !data.path) return "error";
-  setFieldValue(targetId, data.path, !!append);
-  return "picked";
-}
-
-function buildCustomConfigObject() {
-  const criticPayload = criticsUi.collect();
-  const selectedCritics = new Set(criticPayload.critics || []);
-  let headersManifestObj = {};
-  try {
-    headersManifestObj = JSON.parse(customHeadersManifest.value || "{}");
-  } catch (e) {
-    throw new Error(`Invalid headers manifest JSON: ${e}`);
-  }
-  if (typeof headersManifestObj !== "object" || Array.isArray(headersManifestObj) || !headersManifestObj) {
-    throw new Error("Headers manifest must be a JSON object.");
-  }
-
-  const interfacePath = (customInterfacePath.value || "").trim();
-  if (!interfacePath) {
-    throw new Error("Interface path is required.");
-  }
-
-  const cfg = {
-    name: (customName.value || "config_custom_zero-shot").trim(),
-    case_study: (customCaseStudy.value || "").trim(),
-    selected_prompt_template: (customPromptTemplate.value || "zero-shot").trim(),
-    llms_used: selectedModels(),
-    n_programs_generated: Number(customPrograms.value || 1),
-    max_generation_iterations: Number(customMaxIterations.value || 0) + 1,
-    output_folder: (customOutputFolder.value || "").trim(),
-    natural_spec_path: (customNaturalSpecPath.value || "").trim(),
-    interface_path: interfacePath,
-    include_dirs: splitCsv(customIncludeDirs.value),
-    headers_dir: (customHeadersDir.value || "").trim(),
-    headers_manifest: headersManifestObj,
-    temperature: Number(customTemperature.value || 0.7),
-    critics: criticPayload.critics,
-    critic_options: criticPayload.critic_options,
-  };
-
-  const verificationHeaderPath = (customVerificationHeaderPath.value || "").trim();
-  if (selectedCritics.has("framac-wp") && verificationHeaderPath) {
-    cfg.verification_header_path = verificationHeaderPath;
-  }
-
-  return cfg;
-}
-
-function syncCustomPreview() {
-  try {
-    const cfg = [buildCustomConfigObject()];
-    customConfig.value = JSON.stringify(cfg, null, 2);
-    customConfig.classList.remove("err");
-  } catch (e) {
-    customConfig.value = `Invalid custom config: ${e}`;
-    customConfig.classList.add("err");
-  }
-}
-
-modeProject.addEventListener("click", () => setMode("project"));
-modeTemplate.addEventListener("click", () => setMode("template"));
-modeCustom.addEventListener("click", () => setMode("custom"));
-projectSelect.addEventListener("change", renderProjectSummary);
-refreshProjectsBtn.addEventListener("click", () => {
-  loadProjects().catch((e) => setStatus(`Project refresh failed: ${e}`, false));
+  } finally { el("configFileInput").value = ""; }
 });
-importProjectZipBtn.addEventListener("click", () => projectZipInput.click());
-projectZipInput.addEventListener("change", async () => {
-  const file = projectZipInput.files && projectZipInput.files[0];
-  if (!file) return;
-  try {
-    await importProject({ filename: file.name, content_b64: await fileToBase64(file) });
-  } catch (e) {
-    setStatus(`Project import failed: ${e}`, false);
-  } finally {
-    projectZipInput.value = "";
+el("configBaseSelect").onchange = () => { el("configBaseDir").value = el("configBaseSelect").value; };
+el("confirmUploadedConfigBtn").onclick = action(async () => { if (!el("configBaseDir").value.trim()) throw new Error("Choose a matching location or paste the original config folder path."); await load({ configurations: pendingUpload, filename: uploadFilename, base_dir: el("configBaseDir").value }, { name: uploadName, kind: "upload" }); });
+el("cancelUploadedConfigBtn").onclick = () => { pendingUpload = null; el("configBaseDialog").close(); };
+el("saveConfigBtn").onclick = action(async () => { if (saved?.kind === "saved") await saveConfig(saved.name, saved.revision); else openSaveAs(); });
+el("saveAsConfigBtn").onclick = openSaveAs;
+el("saveConfigForm").onsubmit = action(async (event) => { event.preventDefault(); if (el("savedConfigName").reportValidity()) await saveConfig(el("savedConfigName").value.trim()); });
+el("cancelSaveConfig").onclick = () => el("saveConfigDialog").close();
+el("downloadConfigBtn").onclick = action(async () => { const data = await canonical(); api.download(`${saved?.name || configs[active].name || "configuration"}.json`, data.configurations); });
+el("runDefinition").onchange = action(() => { if (rawDirty) { el("runDefinition").value = String(active); throw new Error("Apply the JSON edits before changing run definitions."); } commit(); active = Number(el("runDefinition").value); renderEditor(); });
+document.querySelectorAll("[data-config-key],#configRepairs,#configIncludeDirs,#configHeadersManifest").forEach((field) => field.addEventListener("input", () => {
+  if (field.id === "configVerification" && configs[active].critic_options?.["framac-wp"]?.verification_header_template_path) {
+    if (field.value.trim()) configs[active].critic_options["framac-wp"].verification_header_template_path = field.value.trim();
+    else delete configs[active].critic_options["framac-wp"].verification_header_template_path;
+    criticsUi.apply(configs[active]);
   }
-});
-importProjectFolderBtn.addEventListener("click", () => projectFolderInput.click());
-document.getElementById("importProjectFilesBtn").addEventListener("click", () => projectFilesInput.click());
-
-async function reviewProjectFiles(input) {
-  const files = Array.from(input.files || []);
-  if (!files.length) return;
-  if (files.length > 5000 || files.reduce((sum, file) => sum + file.size, 0) > 50 * 1024 * 1024) {
-    throw new Error("Choose at most 5000 files with a combined size below 50 MB.");
-  }
-  pendingProjectFiles = files.map((file) => ({ file, path: file.webkitRelativePath ? file.webkitRelativePath.split("/").slice(1).join("/") : file.name }));
-  const paths = pendingProjectFiles.map((item) => item.path).sort();
-  const manifestFile = pendingProjectFiles.find((item) => item.path === "spec2code.project.json");
-  const manifest = manifestFile ? JSON.parse(await manifestFile.file.text()) : {};
-  const setOptions = (id, choices, selected, placeholder) => {
-    const select = document.getElementById(id);
-    select.replaceChildren(new Option(placeholder, ""), ...choices.map((path) => new Option(path === "." ? "Project root" : path, path)));
-    select.value = choices.includes(selected) ? selected : "";
-  };
-  const specs = paths.filter((path) => /\.(txt|md|rst)$/i.test(path));
-  const interfaces = paths.filter((path) => /\.is$/i.test(path));
-  const headers = paths.filter((path) => /\.h$/i.test(path));
-  const directories = new Set(["."]);
-  paths.forEach((path) => { const parts = path.split("/"); parts.pop(); while (parts.length) { directories.add(parts.join("/")); parts.pop(); } });
-  const spec = manifest.spec || specs.find((path) => /(^|\/)(nlspec|spec|requirements)[^/]*\.(txt|md|rst)$/i.test(path)) || (specs.length === 1 ? specs[0] : "");
-  setOptions("importSpec", paths.filter((path) => path !== "spec2code.project.json"), spec, "Choose the requirements file");
-  setOptions("importInterface", interfaces, manifest.interface || (interfaces.length === 1 ? interfaces[0] : ""), "Choose the interface");
-  setOptions("importHeaders", [...directories].sort(), manifest.headers || (directories.has("headers") ? "headers" : "."), "Choose the headers directory");
-  const verification = headers.filter((path) => /_ver\.h$/i.test(path));
-  setOptions("importVerification", headers, manifest.verification_header || (verification.length === 1 ? verification[0] : ""), "None");
-  const folderName = files[0].webkitRelativePath?.split("/")[0] || (interfaces[0] || "project").split("/").pop().replace(/\.is$/i, "");
-  document.getElementById("importProjectName").value = folderName.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "") || "project";
-  document.getElementById("projectImportSummary").textContent = `${files.length} files · ${(files.reduce((sum, file) => sum + file.size, 0) / 1024).toFixed(1)} KiB. Original filenames and folder structure will be preserved.`;
-  projectImportReview.classList.remove("hidden");
-  input.value = "";
-}
-
-[projectFolderInput, projectFilesInput].forEach((input) => input.addEventListener("change", () => reviewProjectFiles(input).catch((error) => setStatus(error.message, false))));
-document.getElementById("cancelProjectImport").addEventListener("click", () => { pendingProjectFiles = []; projectImportReview.classList.add("hidden"); });
-document.getElementById("confirmProjectImport").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  button.disabled = true;
-  try {
-    const selections = { spec: document.getElementById("importSpec").value, interface: document.getElementById("importInterface").value, headers: document.getElementById("importHeaders").value, verification_header: document.getElementById("importVerification").value };
-    if (!selections.spec || !selections.interface || !selections.headers) throw new Error("Choose requirements, an interface and a headers directory before importing.");
-    const files = [];
-    for (const item of pendingProjectFiles) files.push({ path: item.path, content_b64: await fileToBase64(item.file) });
-    await importProject({ project_name: document.getElementById("importProjectName").value.trim(), files, selections });
-    pendingProjectFiles = [];
-    projectImportReview.classList.add("hidden");
-  } catch (e) {
-    setStatus(`Project import failed: ${e.message}`, false);
-  } finally {
-    button.disabled = false;
-  }
-});
-
-document.addEventListener("click", (ev) => {
-  const btn = ev.target.closest(".picker-btn");
-  if (!btn) return;
-  const req = {
-    targetId: btn.dataset.pickerTarget,
-    kind: btn.dataset.pickerKind || "file",
-    ext: btn.dataset.pickerExt || "",
-    append: btn.dataset.pickerAppend === "1",
-  };
-  openPicker(req).catch((e) => setStatus(`Picker failed: ${e}`, false));
-});
-
-[["pickerUpload", tryBrowserPicker], ["pickerNative", tryNativePicker]].forEach(([id, pick]) => document.getElementById(id).addEventListener("click", () => {
-  pick(pickerState).then((state) => {
-    if (state === "picked") closePicker();
-    if (state === "error") setStatus("Picker unavailable. Choose a server path or upload a file.", false);
-  }).catch((error) => setStatus(error.message, false));
+  if (ready) changed();
 }));
-document.addEventListener("keydown", (event) => { if (event.key === "Escape") closePicker(); });
+el("configJson").oninput = () => { rawDirty = true; dirty = true; identity(); };
+el("applyJsonBtn").onclick = action(async () => { const data = await api.json("/api/configurations/load", { configurations: JSON.parse(el("configJson").value), base_dir: baseDir || undefined }); const previous = saved; await applyData(data.configurations, previous); dirty = true; identity(); status("JSON edits applied."); });
 
-pickerClose.addEventListener("click", closePicker);
-filePickerModal.addEventListener("click", (e) => {
-  if (e.target === filePickerModal) closePicker();
-});
-pickerSearch.addEventListener("input", () => {
-  renderPickerEntries().catch((e) => setStatus(`Picker search failed: ${e}`, false));
-});
-
-[
-  customName,
-  customCaseStudy,
-  customPromptTemplate,
-  customPrograms,
-  customTemperature,
-  customMaxIterations,
-  customOutputFolder,
-  customNaturalSpecPath,
-  customInterfacePath,
-  customVerificationHeaderPath,
-  customIncludeDirs,
-  customHeadersDir,
-  customHeadersManifest,
-].forEach((el) => {
-  if (!el) return;
-  el.addEventListener("input", () => {
-    if (mode === "custom") syncCustomPreview();
-  });
-});
-
-runBtn.addEventListener("click", async () => {
-  reportLink.classList.add("hidden");
-  logBox.textContent = "Running pipeline...\n";
-  setStatus("Running...", true);
-  runBtn.disabled = true;
-
-  let payload;
-  try {
-    if (!selectedModels().length) throw new Error("Select at least one available model.");
-    payload = mode === "template"
-      ? {
-          template: String(templatePath && templatePath.value ? templatePath.value : "").trim(),
-          models: selectedModels(),
-          manual_models: "",
-          n_programs_generated: Number(nPrograms.value || 1),
-          temperature: Number(temperature.value || 0.7),
-          repair_iterations: Number(templateMaxIterations.value || 0),
-        }
-      : { config_json: JSON.stringify([mode === "project" ? buildProjectConfigObject() : buildCustomConfigObject()]) };
-  } catch (e) {
-    setStatus(`Invalid custom config: ${e}`, false);
-    runBtn.disabled = false;
-    return;
-  }
-
-  try {
-    const startEndpoint = mode === "template" ? "/api/run-start" : "/api/run-custom-start";
-    const startData = await fetchJson(startEndpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!startData.ok || !startData.run_id) {
-      throw new Error((startData && startData.error) || "Failed to start run");
+function modelLabel(name) { if (!name.startsWith("bedrock-profile/arn:")) return name; const parts = name.slice("bedrock-profile/".length).split(":"); return `Bedrock ${parts[3]} · ${name.split("/").at(-1)}`; }
+function renderModels() {
+  const selected = new Set(configs[active].llms_used || []);
+  const available = new Set();
+  el("modelsSelect").replaceChildren();
+  const previous = el("modelProviderFilter").value;
+  const groups = modelPayload.providers || [];
+  el("modelProviderFilter").replaceChildren(new Option("All providers", ""), ...groups.map((g) => new Option(g.label || g.id, g.id)));
+  if (groups.some((g) => g.id === previous)) el("modelProviderFilter").value = previous;
+  for (const group of groups) {
+    const fieldset = document.createElement("fieldset"); fieldset.dataset.providerId = group.id; fieldset.dataset.provider = `${group.label} ${group.id}`.toLowerCase();
+    const legend = document.createElement("legend"); legend.textContent = group.label; fieldset.append(legend);
+    for (const model of group.models || []) {
+      const name = typeof model === "string" ? model : model.name;
+      if (model.ready !== false) available.add(name);
+      const row = document.createElement("label"); row.className = "model-choice"; row.dataset.model = name.toLowerCase();
+      const input = document.createElement("input"); input.type = "checkbox"; input.value = name; input.checked = selected.has(name); input.disabled = model.ready === false;
+      const text = document.createElement("span"); text.textContent = modelLabel(name); text.title = model.reason || name;
+      input.onchange = () => { const values = new Set(configs[active].llms_used || []); input.checked ? values.add(name) : values.delete(name); configs[active].llms_used = [...values]; dirty = true; renderModels(); syncJson(); };
+      row.append(input, text); fieldset.append(row);
     }
-
-    let done = false;
-    while (!done) {
-      const data = await fetchJson(`/api/run-status?run_id=${encodeURIComponent(startData.run_id)}`, { cache: "no-store" });
-      if (!data.ok) throw new Error((data && data.error) || "Failed to read run status");
-
-      const out = [];
-      if (data.stdout) out.push(String(data.stdout).trim());
-      if (data.stderr) out.push(String(data.stderr).trim());
-      logBox.textContent = out.filter(Boolean).join("\n\n") || "(running...)";
-
-      done = !!data.done;
-      if (!done) {
-        await new Promise((resolve) => setTimeout(resolve, 800));
-      } else if (data.ok && Number(data.returncode ?? 1) === 0) {
-        setStatus("Run completed. Open Results page when ready.", true);
-        if (Array.isArray(data.warnings) && data.warnings.length) {
-          statusBox.textContent += ` (${data.warnings.join(" ")})`;
-        }
-        reportLink.href = "/results";
-        reportLink.classList.remove("hidden");
-      } else {
-        setStatus(data.error || `Run failed (exit=${data.returncode ?? "?"})`, false);
-        if (Array.isArray(data.warnings) && data.warnings.length) {
-          statusBox.textContent += ` (${data.warnings.join(" ")})`;
-        }
-      }
-    }
-  } catch (e) {
-    setStatus(`Request failed: ${e}`, false);
-    logBox.textContent += `\n\n${e}`;
-  } finally {
-    runBtn.disabled = false;
+    if (!group.models?.length) { const note = document.createElement("p"); note.className = "hint"; note.textContent = group.message || "No models discovered."; const link = document.createElement("a"); link.href = `/settings#provider-${group.id}`; link.textContent = " Configure provider"; note.append(link); fieldset.append(note); }
+    el("modelsSelect").append(fieldset);
   }
-});
-
-loadTemplates().catch((e) => setStatus(`Template load failed: ${e}`, false));
-loadProjects().catch((e) => setStatus(`Project load failed: ${e}`, false));
-loadModels().catch((e) => setStatus(`Model load failed: ${e}`, false));
-criticsUi
-  .load()
-  .then(() => syncCustomPreview())
-  .catch((e) => setStatus(`Critics load failed: ${e}`, false));
-projectCriticsUi.load().catch((e) => setStatus(`Project critics load failed: ${e}`, false));
-
-if (refreshModelsBtn) {
-  refreshModelsBtn.addEventListener("click", () => {
-    loadModels(true).catch((e) => setStatus(`Model load failed: ${e}`, false));
-  });
+  el("selectedModelChips").replaceChildren();
+  for (const name of selected) {
+    const chip = document.createElement("span"); chip.className = `model-chip ${available.has(name) ? "" : "unavailable"}`;
+    const text = document.createElement("span"); text.textContent = `${modelLabel(name)}${available.has(name) ? "" : " · unavailable"}`;
+    const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "×"; remove.setAttribute("aria-label", `Remove ${name}`);
+    remove.onclick = () => { configs[active].llms_used = [...selected].filter((value) => value !== name); dirty = true; renderModels(); syncJson(); };
+    chip.append(text, remove); el("selectedModelChips").append(chip);
+  }
+  el("selectedModelChips").hidden = !selected.size;
+  el("modelsNote").textContent = modelPayload.note || ""; filterModels();
 }
+function filterModels() {
+  const query = el("modelSearch").value.trim().toLowerCase(), provider = el("modelProviderFilter").value;
+  for (const group of el("modelsSelect").querySelectorAll("fieldset")) {
+    group.querySelectorAll(".model-choice").forEach((row) => { row.hidden = !row.dataset.model.includes(query) && !group.dataset.provider.includes(query); });
+    group.hidden = !!provider && provider !== group.dataset.providerId || (!group.querySelector(".model-choice:not([hidden])") && !!query && !group.dataset.provider.includes(query));
+  }
+}
+async function loadModels(force = false) { el("modelsLoading").classList.remove("hidden"); try { modelPayload = await api.json(`/api/models${force ? "?force=1" : ""}`); renderModels(); } finally { el("modelsLoading").classList.add("hidden"); } }
+el("addModelBtn").onclick = () => {
+  el("modelBrowser").open = !el("modelBrowser").open;
+  if (el("modelBrowser").open) el("modelSearch").focus();
+};
+el("modelBrowser").ontoggle = () => el("addModelBtn").setAttribute("aria-expanded", String(el("modelBrowser").open));
+el("modelSearch").oninput = filterModels; el("modelProviderFilter").onchange = filterModels;
+el("refreshModelsBtn").onclick = action(() => loadModels(true));
+
+async function loadProjects(id = "") { const data = await api.json("/api/projects"); projects = data.projects || []; el("projectSelect").replaceChildren(new Option("Choose a project", ""), ...projects.map((p) => { const option = new Option(`${p.id}${p.ready ? "" : " (incomplete)"}`, p.id); option.disabled = !p.ready; return option; })); if (id) el("projectSelect").value = id; }
+async function useProject(project) {
+  if (rawDirty) throw new Error("Apply the JSON edits first.");
+  commit(); const cfg = configs[active]; delete cfg.project; delete cfg.project_dir;
+  Object.assign(cfg, { case_study: project.id, natural_spec_path: project.spec, interface_path: project.interface, headers_dir: project.headers, include_dirs: project.include_dirs, headers_manifest: project.prompt_headers });
+  if (!cfg.output_folder) cfg.output_folder = `output/test_runs/${project.id}`;
+  cfg.critic_options ||= {};
+  if (project.verification_header) cfg.verification_header_path = project.verification_header; else delete cfg.verification_header_path;
+  if (cfg.critic_options["framac-wp"]) delete cfg.critic_options["framac-wp"].verification_header_template_path;
+  for (const name of ["vernfr-control-flow", "vernfr-data-flow"]) if (cfg.critic_options[name]) cfg.critic_options[name].interface_path = project.interface;
+  dirty = true; renderEditor(); el("inputChooser").classList.add("hidden"); status(`Using input files from '${project.id}'.`);
+}
+el("chooseProjectBtn").onclick = action(async () => { el("inputChooser").classList.toggle("hidden"); await loadProjects(); });
+el("refreshProjectsBtn").onclick = action(() => loadProjects());
+el("applyProjectBtn").onclick = action(async () => { const project = projects.find((p) => p.id === el("projectSelect").value); if (!project?.ready) throw new Error("Choose a ready project."); await useProject(project); });
+window.Spec2CodeProjectImport({ status, onImport: async (project) => { await loadProjects(project.id); await useProject(project); } });
+
+const pendingRunKey = "spec2code.pendingRun";
+async function monitorRun(job) {
+  let failures = 0;
+  setRunnerTab("execution");
+  while (true) {
+    let state;
+    try {
+      state = await api.json(`/api/run-status?run_id=${encodeURIComponent(job.run_id)}`);
+    } catch (error) {
+      // Retry only status GETs, never the POST which starts a paid model run.
+      if (error.data && Number(error.status) < 500) {
+        sessionStorage.removeItem(pendingRunKey);
+        throw new Error(`Cannot resume this run: ${error.message}. The server may have restarted; inspect Results before starting another run.`);
+      }
+      failures++;
+      status(`Connection to the local server interrupted. Reconnecting (${failures}/8)… The pipeline may still be running; do not start another run.`, false);
+      if (failures >= 8) throw new Error("Monitoring disconnected; the pipeline may still be running. Refresh this page or click Run to reconnect to the same job. Check Results before starting another run.");
+      await new Promise((resolve) => setTimeout(resolve, Math.min(1000 * 2 ** (failures - 1), 10000)));
+      continue;
+    }
+    failures = 0;
+    el("logBox").textContent = [state.stdout, state.stderr].filter(Boolean).join("\n\n") || "Running…";
+    if (el("followLog")?.checked) el("executionLog").scrollTop = el("executionLog").scrollHeight;
+    if (state.done) {
+      sessionStorage.removeItem(pendingRunKey);
+      status(Number(state.returncode) === 0 ? "Run completed. Open results to inspect verification." : state.error || `Run failed (exit ${state.returncode}).`, Number(state.returncode) === 0);
+      el("reportLink").classList.remove("hidden");
+      return;
+    }
+    status("Running…");
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+}
+el("runBtn").onclick = action(async () => {
+  setRunBusy(true);
+  try {
+    const pending = sessionStorage.getItem(pendingRunKey);
+    if (pending) { await monitorRun(JSON.parse(pending)); return; }
+    const data = await canonical(); configs = data.configurations; renderEditor();
+    const selected = el("runScope").value === "all" ? configs : [configs[active]];
+    const available = new Set(modelPayload.all_models || []);
+    for (const cfg of selected) {
+      if (!cfg.llms_used?.length) throw new Error(`Select at least one model for '${cfg.name}'.`);
+      const missing = cfg.llms_used.filter((name) => !available.has(name));
+      if (missing.length) throw new Error(`Unavailable models: ${missing.join(", ")}. Configure their provider or remove them.`);
+    }
+    el("reportLink").classList.add("hidden"); setRunnerTab("execution"); el("logBox").textContent = "Starting pipeline…"; status("Running…");
+    const job = await api.json("/api/run-custom-start", { config_json: JSON.stringify(selected), base_dir: baseDir });
+    sessionStorage.setItem(pendingRunKey, JSON.stringify(job));
+    await monitorRun(job);
+  } finally { setRunBusy(false); }
+});
+
+(async function init() {
+  try {
+    await Promise.all([criticsUi.load(), loadLibrary(), loadProjects(), loadModels()]);
+    const snapshot = sessionStorage.getItem("spec2code.runAgain");
+    if (snapshot) { await load({ configurations: JSON.parse(snapshot) }); sessionStorage.removeItem("spec2code.runAgain"); }
+    else renderEditor();
+    const pending = sessionStorage.getItem(pendingRunKey);
+    if (pending) {
+      setRunBusy(true);
+      try { await monitorRun(JSON.parse(pending)); }
+      finally { setRunBusy(false); }
+    }
+  } catch (error) { status(error.message, false); }
+})();

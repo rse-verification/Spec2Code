@@ -225,6 +225,30 @@ def test_load_and_prepare_configs_maps_compile_test_harness_options(tmp_path, mo
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("critic_name", ["vernfr-control-flow", "vernfr-data-flow"])
+def test_vernfr_project_paths_resolve_from_config_not_working_directory(tmp_path, monkeypatch, critic_name):
+    paths = write_shutdown_case_study(tmp_path)
+    config_path = tmp_path / "config.json"
+    script = tmp_path / "adapter.sh"
+    script.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    cfg = build_config_dict(paths)
+    cfg["critic_options"] = {
+        critic_name: {"script_path": "./adapter.sh", "interface_path": "./local.is"}
+    }
+    write_config(config_path, [cfg])
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setattr(config_loader, "format_prompt", lambda *args: "prompt")
+    monkeypatch.setattr(config_loader, "build_critics_from_names", lambda **kwargs: [])
+
+    prepared = config_loader.load_and_prepare_configs(str(config_path), solvers=[])[0]
+
+    assert prepared.critic_options[critic_name]["script_path"] == str(script)
+    assert prepared.critic_options[critic_name]["interface_path"] == str(tmp_path / "local.is")
+
+
+@pytest.mark.unit
 def test_load_and_prepare_configs_legacy_framac_fields_are_mapped(tmp_path, monkeypatch):
     paths = write_shutdown_case_study(tmp_path)
     config_path = tmp_path / "config.json"

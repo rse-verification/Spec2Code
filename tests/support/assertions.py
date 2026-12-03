@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from spec2code.pipeline_modules.critics.outcomes import is_repairable
 
 
 def assert_critic_result_shape(result: dict) -> None:
@@ -15,7 +16,11 @@ def assert_critic_result_shape(result: dict) -> None:
     assert isinstance(result["metrics"], dict)
     assert isinstance(result["raw_output"], str)
     assert isinstance(result["findings"], list)
+    if "outcome" in result:
+        assert result["outcome"] in {"passed", "failed_verification", "tool_error", "timed_out", "skipped"}
+        assert result["success"] is (result["outcome"] == "passed")
+        assert result["repairable"] is is_repairable(result)
     for finding in result["findings"]:
         assert finding["severity"] in {"info", "warning", "error"}
         assert isinstance(finding["message"], str)
-        assert isinstance(finding.get("location", {}), dict)
+        assert finding.get("location") is None or isinstance(finding["location"], dict)

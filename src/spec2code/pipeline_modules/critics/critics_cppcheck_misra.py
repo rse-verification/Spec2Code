@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import threading
 import xml.etree.ElementTree as ET
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 from typing import Any, Dict, List, Optional, Tuple
 
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
@@ -79,6 +80,7 @@ class CppcheckMisraCritic:
         parts.append(c_file_path)
         return " ".join(shlex.quote(part) for part in parts)
 
+    @standardized
     def run(self, inp: CriticInput) -> CriticResult:
         c_file_path = inp["c_file_path"]
         timeout = int(inp.get("timeout", self.timeout))
@@ -112,8 +114,17 @@ class CppcheckMisraCritic:
 
         # Dump must succeed (rc == 0) and not time out
         if dump_timed_out or dump_rc != 0:
+            outcome = "timed_out" if dump_timed_out else command_failure_outcome(dump_rc, dump_log)
+            if outcome == "tool_error":
+                try:
+                    diagnostics = self._parse_cppcheck_xml(dump_stderr, [c_file_path], workdir)
+                    if any(f.get("rule") in {"syntaxError", "preprocessorErrorDirective"} for f in diagnostics):
+                        outcome = "failed_verification"
+                except (ET.ParseError, ValueError):
+                    pass
             return self._result_from_counts(
                 success=False,
+                outcome=outcome,
                 required=0,
                 advisory=0,
                 undefined=0,
@@ -144,6 +155,7 @@ class CppcheckMisraCritic:
                 undefined=0,
                 raw_output=dump_log,
                 summary=f"cppcheck did not create dump file: {dump_path}\n{dump_log}",
+                outcome="tool_error",
                 native={
                     "dump_completed": True,
                     "dump_returncode": dump_rc,
@@ -169,6 +181,7 @@ class CppcheckMisraCritic:
                 undefined=0,
                 raw_output=dump_log,
                 summary=f"MISRA rules file not found: {rule_texts_path}",
+                outcome="skipped",
                 native={
                     "dump_completed": True,
                     "dump_returncode": dump_rc,
@@ -222,6 +235,7 @@ class CppcheckMisraCritic:
                 undefined=0,
                 raw_output=misra_log,
                 summary=f"cppcheck MISRA run timed out:\n{misra_log}",
+                outcome="timed_out",
                 native={
                     "misra_completed": False,
                     "misra_returncode": misra_rc,
@@ -245,6 +259,7 @@ class CppcheckMisraCritic:
                 undefined=0,
                 raw_output=misra_log,
                 summary=f"cppcheck MISRA addon failed (rc={misra_rc}):\n{misra_log}",
+                outcome=command_failure_outcome(misra_rc, misra_log),
                 native={
                     "misra_returncode": misra_rc,
                     "misra_stdout": misra_stdout,
@@ -294,6 +309,7 @@ class CppcheckMisraCritic:
                 undefined=0,
                 raw_output=dump_log,
                 summary=f"Failed to parse Cppcheck XML output: {exc}",
+                outcome="tool_error",
                 native={"dump_command": dump_cmd, "dump_returncode": dump_rc, "cwd": workdir},
             )
 
@@ -416,7 +432,7 @@ class CppcheckMisraCritic:
             severity = "error" if native_severity == "error" else (
                 "info" if native_severity in {"information", "debug"} else "warning"
             )
-            message = error.get("verbose") or error.get("msg") or "Cppcheck reported a finding."
+            message = error.get("msg") or error.get("verbose") or "Cppcheck reported a finding."
             finding: Finding = {
                 "tool": self.name,
                 "severity": severity,
@@ -639,6 +655,7 @@ class CppcheckMisraCritic:
         raw_output: str,
         summary: str,
         native: Optional[Dict[str, Any]] = None,
+        outcome: Optional[str] = None,
     ) -> CriticResult:
         weighted = 3 * required + 1 * advisory + 2 * undefined
         score = 1.0 if success else (0.0 if weighted == 0 else (1.0 / (1.0 + float(weighted))))
@@ -660,6 +677,7 @@ class CppcheckMisraCritic:
             "metrics": metrics,
             "findings": [],
             "raw_output": raw_output,
+            "outcome": outcome or ("passed" if success else "failed_verification"),
         }
 
 

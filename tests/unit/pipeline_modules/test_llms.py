@@ -84,7 +84,7 @@ def test_initialize_llms_keeps_discovered_provider_prefixed_models(monkeypatch):
     assert models == {"openai/gpt-5.4-mini": sentinel}
 
 
-@pytest.mark.parametrize("model_id", ["o1", "o3-mini", "o4-mini", "gpt-5", "gpt-5.4-mini"])
+@pytest.mark.parametrize("model_id", ["o1", "o3-mini", "o4-mini", "gpt-5", "gpt-5.4-mini", "gpt-6.1-sol"])
 def test_reasoning_models_omit_temperature_and_use_completion_token_limit(monkeypatch, model_id):
     completions = _FakeCompletions()
     monkeypatch.setattr(llms, "OpenAI", lambda **kw: SimpleNamespace(chat=SimpleNamespace(completions=completions)))
@@ -172,7 +172,84 @@ def test_bedrock_access_error_preserved_without_invoke_fallback():
         provider.generate(model_id="anthropic.claude", prompt="code", temperature=0.7)
 
 
+def test_bedrock_retries_deprecated_temperature_once_and_caches_capability():
+    class DeprecatedTemperature(Exception):
+        response = {
+            "Error": {
+                "Code": "ValidationException",
+                "Message": "`temperature` is deprecated for this model.",
+            }
+        }
+
+    calls = []
+
+    def converse(**kwargs):
+        calls.append(kwargs)
+        if "temperature" in kwargs["inferenceConfig"]:
+            raise DeprecatedTemperature("temperature is deprecated for this model")
+        return {"output": {"message": {"content": [{"text": "generated code"}]}}}
+
+    provider = llms.BedrockProvider.__new__(llms.BedrockProvider)
+    provider._client = SimpleNamespace(converse=converse)
+    provider._unsupported_inference_fields = {}
+
+    first = provider.generate(model_id="profile/claude", prompt="code", temperature=0.7)
+    second = provider.generate(model_id="profile/claude", prompt="code again", temperature=0.7)
+
+    assert first.text() == "generated code"
+    assert second.text() == "generated code"
+    assert len(calls) == 3
+    assert calls[0]["inferenceConfig"]["temperature"] == 0.7
+    assert "temperature" not in calls[1]["inferenceConfig"]
+    assert "temperature" not in calls[2]["inferenceConfig"]
+
+
+def test_bedrock_does_not_retry_unrelated_validation_error():
+    class InvalidProfile(Exception):
+        response = {
+            "Error": {
+                "Code": "ValidationException",
+                "Message": "The inference profile is invalid.",
+            }
+        }
+
+    calls = []
+
+    def converse(**kwargs):
+        calls.append(kwargs)
+        raise InvalidProfile("invalid inference profile")
+
+    provider = llms.BedrockProvider.__new__(llms.BedrockProvider)
+    provider._client = SimpleNamespace(converse=converse)
+    provider._unsupported_inference_fields = {}
+
+    with pytest.raises(InvalidProfile, match="invalid inference profile"):
+        provider.generate(model_id="bad-profile", prompt="code", temperature=0.7)
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("name", ["openai/text-embedding-3-small", "openai/gpt-image-1", "openai/whisper-1", "ollama/nomic-embed-text", "vllm/org/reranker"])
 def test_non_generation_models_rejected_before_client_creation(name):
     with pytest.raises(ValueError, match="Cannot generate code"):
         llms.build_model(name)
+
+
+def test_openrouter_model_keeps_provider_model_id_and_uses_its_own_credentials(monkeypatch):
+    calls = []
+    completions = _FakeCompletions()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-use-openai")
+    monkeypatch.setattr(llms, "OpenAI", lambda **kw: calls.append(kw) or SimpleNamespace(chat=SimpleNamespace(completions=completions)))
+    model = llms.build_model("openrouter/anthropic/claude-test")
+    model.prompt("Generate C")
+    assert calls == [{"base_url": "https://openrouter.ai/api/v1", "api_key": "router-test-key"}]
+    assert completions.kwargs["model"] == "anthropic/claude-test"
+    assert completions.kwargs["max_tokens"] == 4096
+
+
+@pytest.mark.parametrize("url", ["http://ollama.test:11434", "http://ollama.test:11434/", "http://ollama.test:11434/v1", "http://ollama.test:11434/v1/"])
+def test_ollama_accepts_root_and_openai_compatible_urls(monkeypatch, url):
+    calls = []
+    monkeypatch.setattr(llms, "OpenAI", lambda **kw: calls.append(kw))
+    llms.OllamaProvider(base_url=url)
+    assert calls[0]["base_url"] == "http://ollama.test:11434/v1"

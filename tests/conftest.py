@@ -37,7 +37,7 @@ def pytest_collection_modifyitems(items):
 @pytest.fixture(autouse=True)
 def isolated_provider_environment(monkeypatch):
     for key in list(os.environ):
-        if key.startswith(("OPENAI_", "ANTHROPIC_", "VLLM_", "OLLAMA_", "AWS_")):
+        if key.startswith(("OPENAI_", "OPENROUTER_", "ANTHROPIC_", "VLLM_", "OLLAMA_", "AWS_")):
             monkeypatch.delenv(key)
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
     monkeypatch.delenv("SPEC2CODE_LLM_CONFIG", raising=False)

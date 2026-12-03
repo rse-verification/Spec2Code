@@ -14,6 +14,7 @@ from spec2code.pipeline_modules.critics.critics_binary_size import BinarySizeCri
 from spec2code.pipeline_modules.critics.critics_esbmc import ESBMCCritic
 from spec2code.pipeline_modules.critics.critics_no_loops import NoLoopsCritic
 from spec2code.pipeline_modules.critics.critics_polyspace_bug_finder import PolyspaceBugFinderCritic
+from spec2code.pipeline_modules.critics.critics_test_execution import TestExecutionCritic
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -47,6 +48,10 @@ CriticBuilder = Callable[[Dict[str, Any], list, int], Critic]
 
 def _build_compile(_opts: Dict[str, Any], _solvers: list, _timeout: int) -> Critic:
     return CompileCritic()
+
+
+def _build_test_execution(_opts: Dict[str, Any], _solvers: list, _timeout: int) -> Critic:
+    return TestExecutionCritic()
 
 
 def _build_cppcheck_misra(opts: Dict[str, Any], _solvers: list, timeout: int) -> Critic:
@@ -99,6 +104,7 @@ def _build_framac_wp(opts: Dict[str, Any], solvers: list, timeout: int) -> Criti
         model=model,
         rte=rte,
         inline_calls=inline_calls,
+        cache=opts.get("cache"),
     )
 
 
@@ -176,6 +182,7 @@ def _build_polyspace_bug_finder(opts: Dict[str, Any], _solvers: list, timeout: i
 
 CRITIC_BUILDERS: Dict[str, CriticBuilder] = {
     "compile": _build_compile,
+    "test-execution": _build_test_execution,
     "framac-wp": _build_framac_wp,
     "cppcheck-misra": _build_cppcheck_misra,
     "vernfr-control-flow": _build_vernfr_control,
@@ -202,6 +209,7 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "compile",
         "label": "Compile",
+        "essential_options": ["timeout"],
         "default_enabled": True,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},
@@ -223,11 +231,12 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "framac-wp",
         "label": "Frama-C WP",
+        "essential_options": ["formal_c_path", "solvers", "timeout", "wp_timeout"],
         "default_enabled": True,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},
             {"key": "wp_timeout", "type": "int", "label": "WP Timeout (s)", "default": 2},
-            {"key": "solvers", "type": "string", "label": "Solvers (comma-separated)", "default": "Alt-Ergo"},
+            {"key": "solvers", "type": "string", "label": "Solvers (comma-separated)", "default": "alt-ergo,cvc5,yices,z3"},
             {
                 "key": "inline-calls",
                 "type": "string",
@@ -249,13 +258,25 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
                 "default": False,
             },
             {"key": "model", "type": "string", "label": "Model", "default": "real"},
+            {"key": "cache", "type": "string", "label": "WP cache mode", "default": "none"},
             {"key": "rte", "type": "bool", "label": "Enable RTE", "default": True},
             {"key": "smoke_tests", "type": "bool", "label": "Smoke Tests", "default": False},
         ],
     },
     {
+        "name": "test-execution",
+        "label": "Test Execution",
+        "essential_options": ["timeout"],
+        "default_enabled": False,
+        "options": [
+            {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},
+            {"key": "executable_args", "type": "string", "label": "Executable Arguments", "default": ""},
+        ],
+    },
+    {
         "name": "cppcheck-misra",
         "label": "Cppcheck MISRA",
+        "essential_options": ["misra_rules_path", "timeout"],
         "default_enabled": True,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 120},
@@ -304,6 +325,7 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "vernfr",
         "label": "Vernfr",
+        "essential_options": ["interface_path", "control_flow", "data_flow", "timeout"],
         "default_enabled": False,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},
@@ -335,6 +357,7 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "binary-size",
         "label": "Binary Size",
+        "essential_options": ["binary_size_limit_bytes", "timeout"],
         "default_enabled": False,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},
@@ -344,6 +367,7 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "valgrind",
         "label": "Valgrind",
+        "essential_options": ["memcheck", "massif", "timeout"],
         "default_enabled": False,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},
@@ -362,6 +386,7 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "no-loops",
         "label": "No Loops, Goto, or Recursion",
+        "essential_options": ["timeout"],
         "default_enabled": True,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},
@@ -371,6 +396,7 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "polyspace-bug-finder",
         "label": "Polyspace Bug Finder",
+        "essential_options": ["executable", "exporter", "fail_on", "timeout"],
         "default_enabled": False,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 900},
@@ -415,6 +441,7 @@ GUI_CRITICS_CATALOG: List[Dict[str, Any]] = [
     {
         "name": "esbmc",
         "label": "ESBMC",
+        "essential_options": ["function_names", "timeout"],
         "default_enabled": False,
         "options": [
             {"key": "timeout", "type": "int", "label": "Timeout (s)", "default": 60},

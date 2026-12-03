@@ -49,8 +49,8 @@ function renderBars(critics) {
     const row = document.createElement("div");
     row.className = "bar-row";
     row.innerHTML = `
-      <div>${escapeHtml((c && c.tool) || "unknown")}</div>
-      <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+      <div>${escapeHtml((c && c.tool) || "unknown")} · ${window.Spec2CodeAnalytics.label(window.Spec2CodeAnalytics.status(c))}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${window.Spec2CodeAnalytics.colors[window.Spec2CodeAnalytics.status(c)]}"></div></div>
       <div>${pct.toFixed(0)}%</div>
     `;
     verifyBars.appendChild(row);
@@ -58,23 +58,17 @@ function renderBars(critics) {
 }
 
 function renderOutcome(critics) {
-  let ok = 0;
-  let warn = 0;
-  let fail = 0;
-  (critics || []).forEach((c) => {
-    if (c.score === 1 || c.success === true) ok += 1;
-    else if (Number(c.score || 0) > 0) warn += 1;
-    else fail += 1;
+  const api = window.Spec2CodeAnalytics;
+  const counts = api.summarize({ critics_results: critics }).outcomes;
+  const total = (critics || []).length || 1;
+  let offset = 0;
+  const stops = Object.entries(counts).map(([kind, count]) => {
+    const start = offset;
+    offset += count / total * 360;
+    return `${api.colors[kind]} ${start}deg ${offset}deg`;
   });
-  const total = ok + warn + fail || 1;
-  const okDeg = (ok / total) * 360;
-  const warnDeg = (warn / total) * 360;
-  verifyPie.style.background = `conic-gradient(#43aa8b 0deg ${okDeg}deg, #ffd166 ${okDeg}deg ${okDeg + warnDeg}deg, #ef476f ${okDeg + warnDeg}deg 360deg)`;
-  verifyLegend.innerHTML = `
-    <div class="legend-item"><span class="legend-swatch" style="background:#43aa8b"></span><span>ok: ${ok} (${((ok / total) * 100).toFixed(0)}%)</span></div>
-    <div class="legend-item"><span class="legend-swatch" style="background:#ffd166"></span><span>warn: ${warn} (${((warn / total) * 100).toFixed(0)}%)</span></div>
-    <div class="legend-item"><span class="legend-swatch" style="background:#ef476f"></span><span>fail: ${fail} (${((fail / total) * 100).toFixed(0)}%)</span></div>
-  `;
+  verifyPie.style.background = `conic-gradient(${stops.join(",")})`;
+  verifyLegend.innerHTML = Object.entries(counts).map(([kind, count]) => `<div class="legend-item"><span class="legend-swatch" style="background:${api.colors[kind]}"></span><span>${api.label(kind)}: ${count}</span></div>`).join("");
 }
 
 function splitCsv(s) {

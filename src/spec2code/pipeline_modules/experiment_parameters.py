@@ -65,7 +65,7 @@ def initialize_llms(names: Optional[List[str]] = None) -> Dict[str, object]:
             n
             for n in names
             if (n in available)
-            or n.startswith(("openai/", "anthropic/", "ollama/", "vllm/", "bedrock/", "bedrock:", "bedrock-profile/"))
+            or n.startswith(("openai/", "openrouter/", "anthropic/", "ollama/", "vllm/", "bedrock/", "bedrock:", "bedrock-profile/"))
         ]
     models: Dict[str, object] = llms.build_models(model_names)
 
@@ -221,6 +221,10 @@ def ensure_supported_llms(llms_list: List[str]) -> None:
     supported = set(llms.available_model_names()) | set(MOCK_LLM_NAMES)
 
     for name in llms_list:
+        if name.startswith("openrouter/"):
+            if not name.partition("/")[2].strip():
+                raise ValueError("Expected 'openrouter/<provider/modelId>'.")
+            continue
         # Optional: allow direct bedrock ids without registering them
         if name.startswith("bedrock-profile/"):
             if not name.split("bedrock-profile/", 1)[1].strip():

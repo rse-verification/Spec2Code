@@ -30,7 +30,8 @@ from spec2code.pipeline_modules.critics.critics_registry import (
 )
 from spec2code.pipeline_modules.critics.critics_runner import build_critics_from_names, run_critics_on_artifacts
 from spec2code.gui.settings_store import SettingsStore
-from spec2code.workspace import WorkspacePaths, discover_project, validate_project_id
+from spec2code.gui import configurations
+from spec2code.workspace import WorkspacePaths, discover_project, validate_project_id, is_discovery_directory
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 GUI_DIR = Path(__file__).resolve().parent
@@ -46,6 +47,8 @@ MODELS_CACHE_FILE = GUI_TMP_DIR / "models_cache.json"
 ALLOWED_RUNTIME_ENV_KEYS = {
     "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OPENROUTER_BASE_URL",
     "OPENAI_BASE_URL",
     "AWS_PROFILE",
     "AWS_REGION",
@@ -163,20 +166,70 @@ def _build_critics_catalog() -> tuple[list[dict[str, Any]], list[str]]:
 def _find_latest_sample_output(root: Path) -> Path | None:
     latest: Path | None = None
     latest_mtime = -1.0
-    for dirpath, _, files in os.walk(root):
+    for dirpath, directories, files in os.walk(root, followlinks=False):
+        directories[:] = [name for name in directories
+                          if not name.startswith((".", "attempt_"))
+                          and name not in {"node_modules", "__pycache__", "venv", "archive", "archives", "gui_tmp", "reports"}
+                          and not (Path(dirpath) / name).is_symlink()]
         if "output.json" not in files:
             continue
         p = Path(dirpath) / "output.json"
-        if not p.parent.name.startswith("sample_"):
+        if not p.parent.name.startswith("sample_") or p.is_symlink():
             continue
         try:
             m = p.stat().st_mtime
-        except OSError:
+            if m <= latest_mtime:
+                continue
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if not _is_sample_result(data):
+                continue
+        except (OSError, ValueError):
             continue
         if m > latest_mtime:
             latest_mtime = m
             latest = p
     return latest
+
+
+def _is_sample_result(data: Any) -> bool:
+    return isinstance(data, dict) and any(key in data for key in ("critics_results", "error", "code"))
+
+
+def _latest_pipeline_result() -> dict[str, Any] | None:
+    """Discover project-local outputs as well as the shared output directory."""
+    workspace = _current_workspace()
+    roots = [OUTPUT_ROOT, workspace.output, workspace.input, workspace.projects, workspace.case_studies]
+    candidates: list[dict[str, Any]] = []
+    searched: list[Path] = []
+    for root in roots:
+        root = root.resolve()
+        if any(_is_safe_path_under(root, previous) for previous in searched):
+            continue
+        searched.append(root)
+        path = _find_latest_sample_output(root)
+        if path is None:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if _is_sample_result(data):
+                candidates.append({"ok": True, "path": _display_path(path),
+                                   "mtime": path.stat().st_mtime, "data": data})
+        except (OSError, ValueError):
+            continue
+
+    # Reports retain a snapshot for runs whose custom output lies outside the
+    # discovery roots. This also survives GUI restarts and temporary configs.
+    for directory in dict.fromkeys((REPORTS_DIR, workspace.reports)):
+        try:
+            snapshot = json.loads((directory / "latest-run.json").read_text(encoding="utf-8"))
+            if isinstance(snapshot, dict) and _is_sample_result(snapshot.get("data")):
+                mtime = snapshot.get("mtime")
+                if isinstance(mtime, (int, float)) and 0 <= mtime < float("inf"):
+                    candidates.append({"ok": True, "path": _display_path(Path(str(snapshot.get("path", "")))),
+                                       "mtime": mtime, "data": snapshot["data"]})
+        except (OSError, ValueError):
+            continue
+    return max(candidates, key=lambda item: item["mtime"], default=None)
 
 
 def _latest_verify_report_path() -> Path:
@@ -195,7 +248,7 @@ def _resolve_runtime_path(
     base_dir: Path | None = None,
     runtime_env: dict[str, str] | None = None,
 ) -> Path:
-    raw = str(path or "").strip()
+    raw = configurations.server_path(path)
     if not raw:
         return Path("")
 
@@ -416,7 +469,7 @@ def _list_managed_projects(runtime_env: dict[str, str] | None = None) -> list[di
     for root, source in roots:
         if not root.is_dir():
             continue
-        for path in sorted(item for item in root.iterdir() if item.is_dir() and not item.name.startswith(".")):
+        for path in sorted(item for item in root.iterdir() if item.is_dir() and is_discovery_directory(item)):
             if path.name in projects:
                 continue
             try:
@@ -662,7 +715,7 @@ def _model_provider_id(name: str) -> str:
         return "mock"
     if "/" in name:
         prefix = name.split("/", 1)[0]
-        if prefix in {"openai", "anthropic", "ollama", "vllm"}:
+        if prefix in {"openai", "openrouter", "anthropic", "ollama", "vllm"}:
             return prefix
     if name.startswith(("bedrock/", "bedrock-profile/", "bedrock:")):
         return "aws_bedrock"
@@ -674,6 +727,8 @@ def _model_provider_id(name: str) -> str:
         return "anthropic"
     if key_env == "OPENAI_API_KEY":
         return "openai"
+    if key_env == "OPENROUTER_API_KEY":
+        return "openrouter"
 
     provider_name = str(spec.get("provider", ""))
     provider_spec = providers.get(provider_name, {}) if provider_name else {}
@@ -686,12 +741,15 @@ def _model_provider_id(name: str) -> str:
         return "vllm"
     if str(provider_spec.get("api_key_env", "")) == "OPENAI_API_KEY":
         return "openai"
+    if str(provider_spec.get("api_key_env", "")) == "OPENROUTER_API_KEY":
+        return "openrouter"
     return provider_name or "other"
 
 
 def _group_models(ready_models: list[str], unavailable: dict[str, str]) -> list[dict[str, Any]]:
     labels = {
         "openai": "OpenAI",
+        "openrouter": "OpenRouter",
         "anthropic": "Anthropic",
         "aws_bedrock": "AWS Bedrock",
         "ollama": "Ollama",
@@ -709,7 +767,7 @@ def _group_models(ready_models: list[str], unavailable: dict[str, str]) -> list[
             "reason": unavailable.get(name),
         })
 
-    order = ["openai", "anthropic", "aws_bedrock", "ollama", "vllm", "mock", "other"]
+    order = ["openai", "openrouter", "anthropic", "aws_bedrock", "ollama", "vllm", "mock", "other"]
     provider_ids = sorted(grouped, key=lambda item: (order.index(item) if item in order else len(order), item))
     return [
         {"id": provider_id, "label": labels.get(provider_id, provider_id.replace("_", " ").title()), "models": grouped[provider_id]}
@@ -737,6 +795,8 @@ def _models_cache_key(env: dict[str, str]) -> str:
         "AWS_REGION": str(env.get("AWS_REGION", "") or env.get("AWS_DEFAULT_REGION", "")),
         "ANTHROPIC_KEY": fingerprint("ANTHROPIC_API_KEY"),
         "OPENAI_KEY": fingerprint("OPENAI_API_KEY"),
+        "OPENROUTER_KEY": fingerprint("OPENROUTER_API_KEY"),
+        "OPENROUTER_BASE_URL": str(env.get("OPENROUTER_BASE_URL", "")),
         "OPENAI_BASE_URL": str(env.get("OPENAI_BASE_URL", "")),
         "AWS_ACCESS_KEY": fingerprint("AWS_ACCESS_KEY_ID"),
         "AWS_SECRET_KEY": fingerprint("AWS_SECRET_ACCESS_KEY"),
@@ -776,10 +836,26 @@ def _compute_models_payload(env: dict[str, str]) -> dict[str, Any]:
     if bedrock_note:
         notes.append(bedrock_note)
 
+    groups = _group_models(sorted(all_models), unavailable)
+    # Keep all supported providers visible even when discovery returned no models.
+    # No fabricated model IDs: the empty state explains where to configure them.
+    for provider_id, label in (("openai", "OpenAI"), ("openrouter", "OpenRouter"), ("anthropic", "Anthropic"), ("aws_bedrock", "AWS Bedrock"), ("ollama", "Ollama"), ("vllm", "vLLM")):
+        if not any(group["id"] == provider_id for group in groups):
+            key_name = {"openai": "OPENAI_API_KEY", "openrouter": "OPENROUTER_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}.get(provider_id)
+            message = "No models discovered. Check this provider in Settings, then refresh."
+            if key_name and not env.get(key_name):
+                message = "Add this provider's API key in Settings to discover models."
+            elif provider_id in {"ollama", "vllm"}:
+                message = "No models discovered. Check that the server is running, has a model loaded and its URL is configured in Settings."
+            elif provider_id == "aws_bedrock":
+                message = "No models discovered. Check the AWS profile/credentials, region and discovery details."
+            groups.append({"id": provider_id, "label": label, "models": [], "message": message})
+    provider_order = ["openai", "openrouter", "anthropic", "aws_bedrock", "ollama", "vllm", "mock", "other"]
+    groups.sort(key=lambda group: (provider_order.index(group["id"]) if group["id"] in provider_order else len(provider_order), group["id"]))
     return {
         "models": default_models,
         "all_models": sorted(all_models),
-        "providers": _group_models(sorted(all_models), unavailable),
+        "providers": groups,
         "unavailable_models": unavailable,
         "note": " ".join(notes + ["Listed text-generation models are selectable; listing does not verify inference permissions or quota. Unsupported model types are disabled."]),
     }
@@ -850,6 +926,7 @@ _SETTINGS_NONSECRET_PATHS = {
 
 _SETTINGS_SECRET_PATHS = {
     ("providers", "openai", "api_key"): "openai_api_key",
+    ("providers", "openrouter", "api_key"): "openrouter_api_key",
     ("providers", "anthropic", "api_key"): "anthropic_api_key",
     ("providers", "aws_bedrock", "access_key_id"): "aws_access_key_id",
     ("providers", "aws_bedrock", "secret_access_key"): "aws_secret_access_key",
@@ -915,6 +992,12 @@ def _settings_api_payload() -> dict[str, Any]:
                 "configured_secrets": {"api_key": configured("openai_api_key")},
                 "secret_sources": {"api_key": source("openai_api_key")},
             },
+            "openrouter": {
+                "ready": configured("openrouter_api_key"),
+                "configured": configured("openrouter_api_key"),
+                "configured_secrets": {"api_key": configured("openrouter_api_key")},
+                "secret_sources": {"api_key": source("openrouter_api_key")},
+            },
             "anthropic": {
                 "ready": configured("anthropic_api_key"),
                 "configured": configured("anthropic_api_key"),
@@ -959,7 +1042,7 @@ def _redact_error(exc: Exception, env: dict[str, str]) -> str:
     return message[:300]
 
 
-def _model_ids(response: Any) -> list[str]:
+def _model_ids(response: Any, *, text_only: bool = False) -> list[str]:
     # SDK pages iterate across subsequent pages; .data only exposes page one.
     items = response if callable(getattr(response, "has_next_page", None)) else getattr(response, "data", response)
     if isinstance(items, dict):
@@ -968,10 +1051,21 @@ def _model_ids(response: Any) -> list[str]:
         iterator = iter(items)
     except TypeError:
         return []
+
+    def accepts_text(item):
+        if not text_only:
+            return True
+        data = item if isinstance(item, dict) else (item.model_dump() if hasattr(item, "model_dump") else {})
+        architecture = data.get("architecture") or {}
+        # OpenRouter advertises modalities. An absent descriptor is left to the
+        # existing name-based compatibility filter; no model version allowlist.
+        return all(not architecture.get(key) or "text" in architecture[key] for key in ("input_modalities", "output_modalities"))
+
     return sorted({
         str((item.get("id") if isinstance(item, dict) else getattr(item, "id", "")) or "").strip()
         for item in iterator
         if (item.get("id") if isinstance(item, dict) else getattr(item, "id", None))
+        and accepts_text(item)
     })
 
 
@@ -988,7 +1082,7 @@ def _discover_provider_models(env: dict[str, str]) -> tuple[list[str], list[str]
                 timeout=10.0,
                 max_retries=0,
             )
-            discovered.extend(f"{provider}/{model_id}" for model_id in _model_ids(client.models.list()))
+            discovered.extend(f"{provider}/{model_id}" for model_id in _model_ids(client.models.list(), text_only=provider == "openrouter"))
         except Exception as exc:
             notes.append(f"{provider} model discovery failed: {_redact_error(exc, env)}")
 
@@ -997,6 +1091,12 @@ def _discover_provider_models(env: dict[str, str]) -> tuple[list[str], list[str]
         discover_openai_compatible("openai", str(env.get("OPENAI_BASE_URL") or "https://api.openai.com/v1"), openai_key)
     else:
         notes.append("OpenAI model discovery skipped: API key is not configured.")
+
+    openrouter_key = str(env.get("OPENROUTER_API_KEY", "")).strip()
+    if openrouter_key:
+        discover_openai_compatible("openrouter", str(env.get("OPENROUTER_BASE_URL") or "https://openrouter.ai/api/v1"), openrouter_key)
+    else:
+        notes.append("OpenRouter model discovery skipped: API key is not configured.")
 
     anthropic_key = str(env.get("ANTHROPIC_API_KEY", "")).strip()
     if anthropic_key:
@@ -1012,7 +1112,7 @@ def _discover_provider_models(env: dict[str, str]) -> tuple[list[str], list[str]
 
     discover_openai_compatible(
         "ollama",
-        str(env.get("OLLAMA_BASE_URL") or "http://localhost:11434/v1"),
+        llms.ollama_base_url(env.get("OLLAMA_BASE_URL")),
         str(env.get("OLLAMA_API_KEY") or "ollama"),
     )
     discover_openai_compatible(
@@ -1034,17 +1134,21 @@ def _test_provider_connection(provider_id: str) -> dict[str, Any]:
             if not models:
                 raise RuntimeError(note or "No Bedrock models were returned.")
             return {"ok": True, "message": f"Connected. Found {len(models)} Bedrock model(s)."}
-        if provider_id == "openai":
-            key = env.get("OPENAI_API_KEY")
+        if provider_id in {"openai", "openrouter"}:
+            prefix = "OPENAI" if provider_id == "openai" else "OPENROUTER"
+            key = env.get(f"{prefix}_API_KEY")
             if not key:
-                raise RuntimeError("OpenAI API key is not configured.")
+                raise RuntimeError(f"{provider_id} API key is not configured.")
             client = llms.OpenAI(
                 api_key=key,
-                base_url=env.get("OPENAI_BASE_URL") or "https://api.openai.com/v1",
+                base_url=env.get(f"{prefix}_BASE_URL") or ("https://api.openai.com/v1" if provider_id == "openai" else "https://openrouter.ai/api/v1"),
                 timeout=10.0,
                 max_retries=0,
             )
-            client.models.list()
+            if provider_id == "openrouter":
+                client.get("/key", cast_to=dict)  # /models is public; /key validates the saved key.
+            else:
+                client.models.list()
         elif provider_id == "anthropic":
             key = env.get("ANTHROPIC_API_KEY")
             if not key:
@@ -1057,7 +1161,7 @@ def _test_provider_connection(provider_id: str) -> dict[str, Any]:
             default_url = "http://localhost:11434/v1" if provider_id == "ollama" else "http://localhost:8000/v1"
             client = llms.OpenAI(
                 api_key=env.get(f"{prefix}_API_KEY") or "not-required",
-                base_url=env.get(f"{prefix}_BASE_URL") or default_url,
+                base_url=llms.ollama_base_url(env.get("OLLAMA_BASE_URL")) if provider_id == "ollama" else (env.get(f"{prefix}_BASE_URL") or default_url),
                 timeout=10.0,
                 max_retries=0,
             )
@@ -1284,6 +1388,7 @@ def _is_safe_runtime_path(path: Path, runtime_env: dict[str, str] | None = None)
             OUTPUT_ROOT,
             _current_input_root(runtime_env),
             _current_case_studies_root(runtime_env),
+            _current_workspace(runtime_env).root,
         )
     )
 
@@ -1346,6 +1451,41 @@ def _list_repo_entries(
 
     out.sort()
     return out[:max_items]
+
+
+def _template_input_errors(configs: list[dict[str, Any]]) -> list[str]:
+    """Check resolved input paths before allocating a GUI pipeline job.
+
+    This deliberately avoids model initialization and solver detection. Full
+    configuration validation still runs in the pipeline subprocess.
+    """
+    errors = []
+    for index, cfg in enumerate(configs, start=1):
+        def check(raw, label, *, directory=False):
+            if not isinstance(raw, str) or not raw.strip():
+                return
+            path = Path(raw)
+            if not (path.is_dir() if directory else path.is_file()):
+                errors.append(f"Run {index}: {label} not found: {raw}")
+
+        for key in ("natural_spec_path", "interface_path", "verification_header_path", "test_harness_path"):
+            check(cfg.get(key), key)
+        check(cfg.get("headers_dir"), "headers_dir", directory=True)
+        for path in cfg.get("include_dirs", []) if isinstance(cfg.get("include_dirs"), list) else []:
+            check(path, "include directory", directory=True)
+        manifest = cfg.get("headers_manifest")
+        headers = cfg.get("headers_dir")
+        if isinstance(manifest, dict) and isinstance(headers, str) and Path(headers).is_dir():
+            for filename in manifest:
+                check(str(Path(headers) / filename), "prompt header")
+        options = cfg.get("critic_options")
+        if isinstance(options, dict):
+            for name, opts in options.items():
+                if not isinstance(opts, dict):
+                    continue
+                for key in ("verification_header_template_path", "test_harness_path"):
+                    check(opts.get(key), f"{name}.{key}")
+    return errors
 
 
 def _run_pipeline_from_template(
@@ -1460,6 +1600,16 @@ def _run_pipeline_from_template(
                 for k, v in list(opts.items()):
                     if k in path_keys and isinstance(v, str):
                         opts[k] = abs_if_rel(v)
+
+    missing_inputs = _template_input_errors(data)
+    if missing_inputs:
+        return {
+            "ok": False,
+            "error": "Template input files are unavailable. "
+                "Select/import an existing case study in Project Mode, or install the files referenced by this template.\n"
+                + "\n".join(missing_inputs),
+            "missing_inputs": missing_inputs,
+        }
 
     tmp_path: Path
     GUI_TMP_DIR.mkdir(parents=True, exist_ok=True)
@@ -1684,14 +1834,21 @@ def _run_pipeline_from_custom(
     if not isinstance(data, list) or not data:
         return {"ok": False, "error": "Config JSON must be a non-empty array."}
 
-    def abs_if_rel(p: str) -> str:
-        p = str(p).strip()
-        if not p:
-            return p
-        return os.path.normpath(str(_resolve_runtime_path(p, runtime_env=runtime_env)))
+    try:
+        base = _resolve_runtime_path(str(payload.get("base_dir") or REPO_ROOT), runtime_env=runtime_env)
+        data = configurations.normalize(data, base_dir=base, repo_root=REPO_ROOT, env=runtime_env, resolve=_resolve_runtime_path)
+    except (ValueError, TypeError, OSError) as exc:
+        return {"ok": False, "error": f"Invalid config paths: {exc}"}
 
-    # Normalize common path fields against repo root so custom mode does not
-    # depend on input/ relative path layout.
+    for index, cfg in enumerate(data, 1):
+        missing = [key for key in ("name", "case_study", "selected_prompt_template", "natural_spec_path", "interface_path", "headers_dir", "output_folder") if not isinstance(cfg.get(key), str) or not cfg[key].strip()]
+        if missing:
+            return {"ok": False, "error": f"Run {index}: complete these configuration fields before running: {', '.join(missing)}."}
+    input_errors = _template_input_errors(data)
+    if input_errors:
+        return {"ok": False, "error": "Configuration input files are unavailable:\n" + "\n".join(input_errors)}
+
+    # Paths are already canonicalized by the same service used for load/save.
     for cfg in data:
         if not isinstance(cfg, dict):
             return {"ok": False, "error": "Each config item must be an object."}
@@ -1702,26 +1859,6 @@ def _run_pipeline_from_custom(
         model_error = _validate_selected_models(model_names, runtime_env)
         if model_error:
             return {"ok": False, "error": model_error}
-        for key in [
-            "output_folder",
-            "natural_spec_path",
-            "interface_path",
-            "verification_header_path",
-            "test_harness_path",
-            "headers_dir",
-        ]:
-            if key in cfg and isinstance(cfg[key], str):
-                cfg[key] = abs_if_rel(cfg[key])
-        if isinstance(cfg.get("include_dirs"), list):
-            cfg["include_dirs"] = [abs_if_rel(x) if isinstance(x, str) else x for x in cfg["include_dirs"]]
-        crit_opts = cfg.get("critic_options")
-        if isinstance(crit_opts, dict):
-            for _critic_name, opts in crit_opts.items():
-                if not isinstance(opts, dict):
-                    continue
-                v = opts.get("test_harness_path")
-                if isinstance(v, str):
-                    opts["test_harness_path"] = abs_if_rel(v)
 
     GUI_TMP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -2296,6 +2433,9 @@ class _Handler(BaseHTTPRequestHandler):
             force_refresh = str((qs.get("force") or [""])[0] or "").strip() in {"1", "true", "True"}
             _json_response(self, _models_payload_cached(env, force_refresh=force_refresh))
             return
+        if path in {"/file-picker.js", "/project-import.js"}:
+            _serve_file(self, GUI_DIR / path.lstrip("/"), "application/javascript; charset=utf-8")
+            return
         if path == "/api/settings":
             _json_response(self, {"ok": True, "settings": _settings_api_payload()})
             return
@@ -2324,6 +2464,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/templates":
             _json_response(self, {"templates": _list_templates()})
+            return
+        if path == "/api/configurations":
+            root = configurations.config_root(REPO_ROOT, _effective_runtime_env())
+            saved = [{"path": str(p.resolve()), "name": p.stem, "kind": "saved"} for p in sorted(root.glob("*.json")) if p.is_file() and not p.is_symlink()] if root.is_dir() else []
+            templates = [{"path": p, "name": Path(p).stem, "kind": "template"} for p in _list_templates()]
+            _json_response(self, {"ok": True, "configurations": saved + templates, "base_dir": str(REPO_ROOT)})
             return
         if path == "/api/projects":
             workspace = _current_workspace()
@@ -2354,25 +2500,11 @@ class _Handler(BaseHTTPRequestHandler):
             _json_response(self, {"ok": True, "kind": kind, "entries": entries})
             return
         if path == "/api/latest-result":
-            latest = _find_latest_sample_output(OUTPUT_ROOT)
-            if latest is None:
+            result = _latest_pipeline_result()
+            if result is None:
                 _json_response(self, {"ok": False, "error": "No sample output found yet."}, status=404)
                 return
-            try:
-                data = json.loads(latest.read_text(encoding="utf-8"))
-                mtime = latest.stat().st_mtime
-            except Exception as exc:
-                _json_response(self, {"ok": False, "error": f"Failed to read latest output: {exc}"}, status=500)
-                return
-            _json_response(
-                self,
-                {
-                    "ok": True,
-                    "path": _display_path(latest),
-                    "mtime": mtime,
-                    "data": data,
-                },
-            )
+            _json_response(self, result)
             return
 
         if path == "/api/latest-verify":
@@ -2421,6 +2553,8 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/native-pick",
             "/api/upload-picker-file",
             "/api/projects/import",
+            "/api/configurations/load",
+            "/api/configurations/save",
         }:
             _text_response(self, "Not found", status=404)
             return
@@ -2468,6 +2602,43 @@ class _Handler(BaseHTTPRequestHandler):
                 },
                 status=200,
             )
+            return
+
+        if path in {"/api/configurations/load", "/api/configurations/save"}:
+            try:
+                env = _effective_runtime_env()
+                root = configurations.config_root(REPO_ROOT, env)
+                source_path = None
+                auto_base_resolved = False
+                base = payload.get("base_dir")
+                if path.endswith("/load") and payload.get("path"):
+                    source_path = _resolve_runtime_path(str(payload["path"]), base_dir=REPO_ROOT, runtime_env=env)
+                    if not _is_safe_runtime_path(source_path, env) or not source_path.is_file() or source_path.suffix.lower() != ".json":
+                        raise ValueError("Choose a JSON config inside the repository or configured workspace/input roots.")
+                    data = json.loads(source_path.read_text(encoding="utf-8"))
+                    base = source_path.parent
+                else:
+                    data = configurations.config_array(payload.get("configurations"))
+                    if not base and configurations.has_relative_paths(data):
+                        matches, complete = configurations.uploaded_matches(data, payload.get("filename"), repo_root=REPO_ROOT, env=env)
+                        if len(matches) == 1 and complete:
+                            source_path = Path(matches[0]["path"])
+                            base = source_path.parent
+                            auto_base_resolved = True
+                        else:
+                            _json_response(self, {"ok": False, "needs_base_dir": True, "base_candidates": matches,
+                                "error": "Choose the matching config directory, or paste its Windows/Linux folder path. If the files are not shared with the server, import the containing folder/ZIP using Use project files, then load the config again."}, status=400)
+                            return
+                    base = _resolve_runtime_path(str(base), runtime_env=env) if base else REPO_ROOT
+                    if not base.is_dir():
+                        raise ValueError(f"Config directory is not accessible on the server: {base}. Import the folder/ZIP if it is not shared.")
+                configs = configurations.normalize(data, base_dir=Path(base), repo_root=REPO_ROOT, env=env, resolve=_resolve_runtime_path)
+                metadata = {"path": str(source_path) if source_path else None, "revision": configurations.revision(source_path) if source_path else None}
+                if path.endswith("/save"):
+                    metadata = configurations.save(configs, payload.get("name", ""), root=root, expected_revision=payload.get("revision"))
+                _json_response(self, {"ok": True, "configurations": configs, "base_dir": str(base), "auto_base_resolved": auto_base_resolved, **metadata})
+            except (OSError, ValueError, TypeError) as exc:
+                _json_response(self, {"ok": False, "error": str(exc)}, status=400)
             return
 
         if path == "/api/settings/test":

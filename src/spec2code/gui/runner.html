@@ -1,282 +1,110 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>spec2code Runner</title>
-    <script src="theme.js"></script>
-    <link rel="stylesheet" href="runner.css" />
-  </head>
-  <body>
-    <div class="app-shell">
-      <aside class="hotbar">
-        <a class="brand" href="/runner" aria-label="spec2code home">
-          <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" class="brand-svg">
-              <path d="M5 12 L10 7 L10 10 L14 10 L14 14 L10 14 L10 17 Z"></path>
-              <circle cx="17" cy="12" r="2.2"></circle>
-            </svg>
-          </span>
-          <span class="brand-text">spec2code</span>
-        </a>
-        <nav class="hotbar-nav">
-          <a class="hotbar-link active" href="/runner" aria-label="Runner" title="Runner">
-            <span class="hotbar-glyph" aria-hidden="true">
-              <svg viewBox="0 0 24 24" class="hotbar-icon-svg"><path d="M8 6 L18 12 L8 18 Z"></path></svg>
-            </span>
-            <span class="hotbar-label">Run</span>
-          </a>
-          <a class="hotbar-link" href="/results" aria-label="Results" title="Results">
-            <span class="hotbar-glyph" aria-hidden="true">
-              <svg viewBox="0 0 24 24" class="hotbar-icon-svg"><rect x="5" y="5" width="6" height="6" rx="1"></rect><rect x="13" y="5" width="6" height="6" rx="1"></rect><rect x="5" y="13" width="6" height="6" rx="1"></rect><rect x="13" y="13" width="6" height="6" rx="1"></rect></svg>
-            </span>
-            <span class="hotbar-label">Results</span>
-          </a>
-          <a class="hotbar-link" href="/verify" aria-label="Verify" title="Verify">
-            <span class="hotbar-glyph" aria-hidden="true">
-              <svg viewBox="0 0 24 24" class="hotbar-icon-svg"><path d="M6 12.5 L10 16.5 L18 8.5"></path></svg>
-            </span>
-            <span class="hotbar-label">Verify</span>
-          </a>
-          <a class="hotbar-link hotbar-settings-link" href="/settings" aria-label="Settings" title="Settings">
-            <span class="hotbar-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" class="hotbar-icon-svg"><circle cx="12" cy="12" r="3"></circle><path fill="none" d="M12 4v2M12 18v2M4 12h2M18 12h2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M17.7 6.3l-1.4 1.4M7.7 16.3l-1.4 1.4"></path></svg></span>
-            <span class="hotbar-label">Settings</span>
-          </a>
-        </nav>
-      </aside>
-
-      <main class="workspace">
-        <header class="workspace-header">
-          <h1>Runner</h1>
-          <p>Configure and run pipeline jobs.</p>
-        </header>
-
-        <div class="layout">
-          <section class="panel">
-            <h2>Run Config</h2>
-
-        <div class="mode-toggle">
-          <button id="modeProject" class="mode-btn active" type="button">Project Mode</button>
-          <button id="modeTemplate" class="mode-btn" type="button">Template Mode</button>
-          <button id="modeCustom" class="mode-btn" type="button">Advanced configuration</button>
-        </div>
-
-        <label for="modelSearch">Choose models</label>
-        <div class="inline-tools">
-          <span id="modelsLoading" class="inline-loading hidden" aria-live="polite" role="status">
-            <span class="spinner" aria-hidden="true"></span>
-            Loading models...
-          </span>
-          <button id="refreshModelsBtn" type="button" class="ghost-btn">Refresh models</button>
-          <a class="settings-link" href="/settings">Provider settings</a>
-        </div>
-        <input id="modelSearch" type="search" placeholder="Filter by provider or model name" />
-        <div id="modelsSelect" class="model-checklist" role="group" aria-label="Models"></div>
-        <div id="modelSelectionSummary" class="hint" aria-live="polite">Select at least one model.</div>
-        <div id="modelsDiagnostics" class="models-diagnostics hidden">
-          <button id="modelsInfoBtn" type="button" class="info-btn" aria-label="Provider discovery details">i</button>
-          <div id="modelsNote" class="info-popover" role="tooltip"></div>
-        </div>
-
-        <div id="projectModeBox">
-          <label>Project</label>
-          <div class="input-picker-row">
-            <select id="projectSelect"></select>
-            <button id="refreshProjectsBtn" type="button" class="ghost-btn">Refresh</button>
-          </div>
-          <div id="projectSummary" class="hint">Projects are stored in the managed workspace.</div>
-
-          <div class="inline-tools">
-            <button id="importProjectZipBtn" type="button" class="ghost-btn">Import project ZIP</button>
-            <button id="importProjectFolderBtn" type="button" class="ghost-btn">Choose folder</button>
-            <button id="importProjectFilesBtn" type="button" class="ghost-btn">Choose files</button>
-            <input id="projectZipInput" type="file" accept=".zip,application/zip" class="hidden" />
-            <input id="projectFolderInput" type="file" webkitdirectory multiple class="hidden" />
-            <input id="projectFilesInput" type="file" multiple class="hidden" />
-          </div>
-          <p class="hint">Choose a folder or a set of files from your computer. Review the requirements, interface and headers below; paths and include directories are filled in automatically. Folder upload also works with Docker.</p>
-          <div id="projectImportReview" class="hidden">
-            <h3>Review project files</h3>
-            <p id="projectImportSummary" class="hint"></p>
-            <label for="importProjectName">Project name</label><input id="importProjectName" autocomplete="off" />
-            <label for="importSpec">Requirements file</label><select id="importSpec"></select>
-            <label for="importInterface">Interface (.is)</label><select id="importInterface"></select>
-            <label for="importHeaders">Headers directory</label><select id="importHeaders"></select>
-            <label for="importVerification">Verification header (optional)</label><select id="importVerification"></select>
-            <div class="inline-tools"><button id="confirmProjectImport" type="button">Import selected files</button><button id="cancelProjectImport" type="button" class="ghost-btn">Cancel</button></div>
-          </div>
-
-          <label>Run name</label>
-          <input id="projectRunName" value="project-run" autocomplete="off" />
-
-          <div class="row">
-            <div>
-              <label>Programs per model</label>
-              <input id="projectPrograms" type="number" min="1" value="1" />
-            </div>
-            <div>
-              <label>Temperature</label>
-              <input id="projectTemperature" type="number" min="0" step="0.1" value="0.7" />
-            </div>
-            <div>
-              <label>Repair iterations</label>
-              <input id="projectMaxIterations" type="number" min="0" value="0" />
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>spec2code · Run</title><script src="theme.js"></script><link rel="stylesheet" href="runner.css" />
+</head>
+<body>
+<div class="app-shell">
+  <aside class="hotbar">
+    <a class="brand" href="/runner">spec2code</a>
+    <nav class="hotbar-nav" aria-label="Main navigation">
+      <a class="hotbar-link active" href="/runner" aria-current="page">Run</a>
+      <a class="hotbar-link" href="/results">Results</a>
+      <a class="hotbar-link" href="/verify">Verify</a>
+      <a class="hotbar-link hotbar-settings-link" href="/settings">Settings</a>
+    </nav>
+  </aside>
+  <main class="workspace unified-runner">
+    <nav class="runner-view-tabs" role="tablist" aria-label="Run views"><button id="configurationTab" type="button" role="tab" aria-selected="true" aria-controls="configurationPanel">Configuration</button><button id="executionTab" type="button" role="tab" aria-selected="false" aria-controls="executionPanel" tabindex="-1"><span id="executionSpinner" class="run-spinner" hidden aria-hidden="true"></span>Execution log</button></nav>
+    <div id="configurationPanel" role="tabpanel" aria-labelledby="configurationTab">
+    <section class="config-toolbar panel" aria-label="Configuration actions">
+      <button id="newConfigBtn" type="button" class="ghost-btn">New</button>
+      <button id="loadConfigBtn" type="button" class="ghost-btn">Load configuration</button>
+      <input id="configFileInput" type="file" accept=".json,application/json" hidden />
+      <button id="savedConfigsBtn" type="button" class="ghost-btn">Saved &amp; templates</button>
+      <button id="saveConfigBtn" type="button">Save</button>
+      <button id="saveAsConfigBtn" type="button" class="ghost-btn">Save as…</button>
+      <button id="downloadConfigBtn" type="button" class="ghost-btn">Download JSON</button>
+      <span id="configIdentity" class="hint" aria-live="polite">New configuration</span>
+    </section>
+    <section id="configLibrary" class="panel hidden" aria-label="Load configuration">
+      <div class="section-heading"><h2>Load configuration</h2><button id="closeConfigLibrary" class="ghost-btn" type="button">Close</button></div>
+      <label for="savedConfigSelect">Saved configurations and templates</label>
+      <div class="input-picker-row"><select id="savedConfigSelect"></select><button id="loadSavedConfigBtn" type="button">Load</button></div>
+      <label for="configPath">Or an existing server config path</label>
+      <div class="input-picker-row"><input id="configPath" placeholder="path/to/config.json" /><button id="loadPathConfigBtn" type="button">Load path</button></div>
+    </section>
+    <div class="run-definition-bar"><label for="runDefinition">Run definition</label><select id="runDefinition"></select><span id="runDefinitionCount" class="hint"></span></div>
+    <div class="runner-editor-layout">
+      <div class="runner-sections">
+        <section class="panel">
+          <div class="section-heading"><h2>Inputs</h2><button id="chooseProjectBtn" type="button" class="ghost-btn">Use project files</button></div>
+          <label for="configRunName">Run name</label><input id="configRunName" data-config-key="name" />
+          <div id="inputChooser" class="hidden">
+            <label for="projectSelect">Existing project</label><div class="input-picker-row"><select id="projectSelect"></select><button id="applyProjectBtn" type="button">Use inputs</button><button id="refreshProjectsBtn" type="button" class="ghost-btn">Refresh</button></div>
+            <div class="inline-tools"><button id="importProjectFolderBtn" type="button" class="ghost-btn">Choose folder</button><button id="importProjectFilesBtn" type="button" class="ghost-btn">Choose files</button><button id="importProjectZipBtn" type="button" class="ghost-btn">Import ZIP</button></div>
+            <input id="projectFolderInput" type="file" webkitdirectory multiple hidden /><input id="projectFilesInput" type="file" multiple hidden /><input id="projectZipInput" type="file" accept=".zip" hidden />
+            <div id="projectImportReview" class="hidden">
+              <h3>Review files</h3><p id="projectImportSummary" class="hint"></p>
+              <label for="importProjectName">Project name</label><input id="importProjectName" />
+              <label for="importSpec">Requirements</label><select id="importSpec"></select>
+              <label for="importInterface">Interface</label><select id="importInterface"></select>
+              <label for="importHeaders">Headers directory</label><select id="importHeaders"></select>
+              <label for="importVerification">Verification header (optional)</label><select id="importVerification"></select>
+              <div class="inline-tools"><button id="confirmProjectImport" type="button">Import and use inputs</button><button id="cancelProjectImport" type="button" class="ghost-btn">Cancel</button></div>
             </div>
           </div>
-
-          <label>Critics</label>
-          <div id="projectCriticsCatalog" class="critics-catalog"></div>
-
-          <details>
-            <summary class="hint">Advanced paths and project overrides</summary>
-            <label>Output folder override</label>
-            <input id="projectOutputFolder" autocomplete="off" placeholder="Automatically managed" />
-            <label>Natural spec override</label>
-            <input id="projectNaturalSpecPath" autocomplete="off" placeholder="Auto-detected" />
-            <label>Interface override</label>
-            <input id="projectInterfacePath" autocomplete="off" placeholder="Auto-detected" />
-            <label>Verification header override</label>
-            <input id="projectVerificationHeaderPath" autocomplete="off" placeholder="Auto-detected" />
-            <label>Include directories override (comma-separated)</label>
-            <input id="projectIncludeDirs" autocomplete="off" placeholder="Auto-detected" />
-            <label>Headers directory override</label>
-            <input id="projectHeadersDir" autocomplete="off" placeholder="Auto-detected" />
-            <label>Prompt headers manifest override (JSON object)</label>
-            <textarea id="projectHeadersManifest" rows="5" spellcheck="false" placeholder="Auto-detected"></textarea>
+          <label for="configRequirements">Requirements</label><div class="input-picker-row"><input id="configRequirements" data-config-key="natural_spec_path" /><button class="picker-btn" data-picker-target="configRequirements" data-picker-ext=".txt,.md,.rst" type="button">Choose</button></div>
+          <label for="configInterface">Interface (.is)</label><div class="input-picker-row"><input id="configInterface" data-config-key="interface_path" /><button class="picker-btn" data-picker-target="configInterface" data-picker-ext=".is" type="button">Choose</button></div>
+          <label for="configHeaders">Headers directory</label><div class="input-picker-row"><input id="configHeaders" data-config-key="headers_dir" /><button class="picker-btn" data-picker-target="configHeaders" data-picker-kind="dir" type="button">Choose</button></div>
+          <label for="configVerification">ACSL verification header (optional)</label><div class="input-picker-row"><input id="configVerification" data-config-key="verification_header_path" /><button class="picker-btn" data-picker-target="configVerification" data-picker-ext=".h,.c" type="button">Choose</button></div>
+          <details class="editor-details"><summary>Include directories and prompt headers</summary>
+            <label for="configIncludeDirs">Include directories (one per line)</label><textarea id="configIncludeDirs" rows="3"></textarea>
+            <label for="configHeadersManifest">Prompt headers (filename → description)</label><textarea id="configHeadersManifest" rows="5" spellcheck="false"></textarea>
           </details>
-        </div>
-
-        <div id="templateModeBox" class="hidden">
-          <label>Template config</label>
-          <div class="input-picker-row">
-            <input id="templatePath" value="config/gui_templates/shutdown-algorithm-template.json" autocomplete="off" list="templateSuggestions" />
-            <button type="button" class="picker-btn" data-picker-target="templatePath" data-picker-kind="file" data-picker-ext=".json">Pick</button>
-          </div>
-          <datalist id="templateSuggestions"></datalist>
-
-          <div class="row">
-            <div>
-              <label>Programs per model</label>
-              <input id="nPrograms" type="number" min="1" value="1" />
-            </div>
-            <div>
-              <label>Temperature</label>
-              <input id="temperature" type="number" min="0" step="0.1" value="0.7" />
-            </div>
-            <div>
-              <label>Repair iterations</label>
-              <input id="templateMaxIterations" type="number" min="0" value="0" />
-            </div>
-          </div>
-        </div>
-
-        <div id="customModeBox" class="hidden">
-          <label>Custom run name</label>
-          <input id="customName" value="config_custom_zero-shot" autocomplete="off" />
-
-          <div class="row">
-            <div>
-              <label>Case study</label>
-              <input id="customCaseStudy" value="shutdown_algorithm" autocomplete="off" />
-            </div>
-            <div>
-              <label>Prompt template</label>
-              <input id="customPromptTemplate" value="zero-shot" autocomplete="off" />
-            </div>
-          </div>
-
-          <div class="row">
-            <div>
-              <label>Programs per model</label>
-              <input id="customPrograms" type="number" min="1" value="1" />
-            </div>
-            <div>
-              <label>Temperature</label>
-              <input id="customTemperature" type="number" min="0" step="0.1" value="0.7" />
-            </div>
-          </div>
-
-          <label>Repair iterations</label>
-          <input id="customMaxIterations" type="number" min="0" value="0" />
-
-          <label>Output folder</label>
-          <div class="input-picker-row">
-            <input id="customOutputFolder" value="../spec2code_output/test_runs/custom" autocomplete="off" />
-            <button type="button" class="picker-btn" data-picker-target="customOutputFolder" data-picker-kind="dir">Pick</button>
-          </div>
-
-          <label>Natural spec path</label>
-          <div class="input-picker-row">
-            <input id="customNaturalSpecPath" value="../spec2code_case_studies/shutdown_algorithm/nlspec.txt" autocomplete="off" />
-            <button type="button" class="picker-btn" data-picker-target="customNaturalSpecPath" data-picker-kind="file" data-picker-ext=".txt">Pick</button>
-          </div>
-
-          <label>Interface path</label>
-          <div id="rowCustomInterface" class="input-picker-row">
-            <input id="customInterfacePath" value="../spec2code_case_studies/shutdown_algorithm/shutdown_algorithm.is" autocomplete="off" />
-            <button type="button" class="picker-btn" data-picker-target="customInterfacePath" data-picker-kind="file" data-picker-ext=".is">Pick</button>
-          </div>
-          <div class="hint">Used by prompt generation and Vernfr critics.</div>
-
-          <label>Verification header path (Frama-C only)</label>
-          <div id="rowCustomVerificationHeader" class="input-picker-row">
-            <input id="customVerificationHeaderPath" value="../spec2code_case_studies/shutdown_algorithm/headers/shutdown_algorithm_ver.h" autocomplete="off" />
-            <button type="button" class="picker-btn" data-picker-target="customVerificationHeaderPath" data-picker-kind="file" data-picker-ext=".h">Pick</button>
-          </div>
-
-          <label>Include dirs (comma-separated)</label>
-          <div class="input-picker-row">
-            <input id="customIncludeDirs" value="../spec2code_case_studies/shutdown_algorithm/headers" autocomplete="off" />
-            <button type="button" class="picker-btn" data-picker-target="customIncludeDirs" data-picker-kind="dir" data-picker-append="1">Pick</button>
-          </div>
-
-          <label>Headers dir</label>
-          <div class="input-picker-row">
-            <input id="customHeadersDir" value="../spec2code_case_studies/shutdown_algorithm/headers" autocomplete="off" />
-            <button type="button" class="picker-btn" data-picker-target="customHeadersDir" data-picker-kind="dir">Pick</button>
-          </div>
-
-          <label>Headers manifest (JSON object)</label>
-          <textarea id="customHeadersManifest" rows="6" spellcheck="false">{
-  "safety_types.h": "Basic primitive types for the shutdown example.",
-  "module_state_and_constants.h": "Module-local constants and state used by hysteresis and RS logic.",
-  "shutdown_algorithm.h": "Public module entry declaration."
-}</textarea>
-
-          <label>Critics</label>
-          <div id="customCriticsCatalog" class="critics-catalog"></div>
-
-          <details>
-            <summary class="hint">Advanced: raw config preview</summary>
-            <textarea id="customConfig" rows="12" spellcheck="false"></textarea>
-          </details>
-        </div>
-
-            <button id="runBtn">Run Pipeline</button>
-            <div id="status" class="status"></div>
-            <a id="reportLink" href="#" target="_blank" rel="noopener" class="hidden">Open Results page</a>
-          </section>
-
-          <section class="panel">
-            <h2>Execution Log</h2>
-            <pre id="logBox"></pre>
-          </section>
-        </div>
-      </main>
-    </div>
-
-    <div id="filePickerModal" class="picker-modal hidden" aria-hidden="true">
-      <div class="picker-dialog" role="dialog" aria-modal="true" aria-label="Choose a file or directory">
-        <p class="hint">Choose an existing server path below, upload a file from your computer, or use the server's native picker.</p>
-        <div class="inline-tools"><button id="pickerUpload" type="button">Upload file</button><button id="pickerNative" type="button">Native picker</button></div>
-        <div class="picker-top">
-          <input id="pickerSearch" placeholder="Search files..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
-          <button id="pickerClose" type="button">Close</button>
-        </div>
-        <div id="pickerList" class="picker-list"></div>
+        </section>
+        <section class="panel"><div class="section-heading"><h2>Critics</h2></div><div id="criticsCatalog" class="critics-catalog"></div></section>
       </div>
+      <aside class="run-settings panel">
+        <h2>Run settings</h2>
+        <section class="run-model-settings" aria-label="Models">
+          <label>Models</label>
+          <div class="run-model-row"><div id="selectedModelChips" class="selected-models" aria-live="polite"></div><button id="addModelBtn" class="ghost-btn add-model-button" type="button" aria-label="Add model" aria-expanded="false" aria-controls="modelBrowser">+</button></div>
+          <details id="modelBrowser" class="editor-details"><summary>Model selection</summary>
+            <a class="settings-link" href="/settings">Provider settings</a>
+            <div class="inline-tools"><button id="refreshModelsBtn" type="button" class="ghost-btn">Refresh models</button><span id="modelsLoading" class="hint hidden" role="status">Loading models…</span></div>
+            <label for="modelProviderFilter">Provider</label><select id="modelProviderFilter"><option value="">All providers</option></select>
+            <input id="modelSearch" type="search" placeholder="Search models" aria-label="Search models" />
+            <div id="modelsSelect" class="model-checklist" role="group" aria-label="Models"></div>
+            <details class="editor-details"><summary>Discovery details</summary><p id="modelsNote" class="hint"></p></details>
+          </details>
+        </section>
+        <div class="vertical-settings">
+          <label for="configPrograms">Programs per model</label><input id="configPrograms" data-config-key="n_programs_generated" type="number" min="1" step="1" />
+          <label for="configTemperature">Temperature</label><input id="configTemperature" data-config-key="temperature" type="number" min="0" step="0.1" />
+          <label for="configRepairs">Repair iterations</label><input id="configRepairs" type="number" min="0" step="1" />
+        </div>
+        <label for="runScope">Execute</label><select id="runScope"><option value="selected">Selected run definition</option><option value="all">All run definitions</option></select>
+        <details class="editor-details"><summary>Output and advanced settings</summary>
+          <label for="configOutput">Output directory</label><input id="configOutput" data-config-key="output_folder" />
+          <label for="configCaseStudy">Case study</label><input id="configCaseStudy" data-config-key="case_study" />
+          <label for="configPrompt">Prompt template</label><input id="configPrompt" data-config-key="selected_prompt_template" />
+        </details>
+        <button id="runBtn" type="button"><span id="runSpinner" class="run-spinner" hidden aria-hidden="true"></span><span id="runButtonText">Run pipeline</span></button>
+        <div id="status" class="status" role="status" aria-live="polite"></div>
+      </aside>
     </div>
-    <script src="critics-ui.js"></script>
-    <script src="runner.js"></script>
-  </body>
-</html>
+    <details class="panel editor-details" id="rawConfigSection"><summary>Advanced configuration · JSON</summary><p class="hint">All run definitions. Apply edits to update the form; unsupported options are retained.</p><textarea id="configJson" rows="16" spellcheck="false"></textarea><button id="applyJsonBtn" type="button">Apply JSON</button></details>
+    </div>
+    <section id="executionPanel" class="execution-log-panel" role="tabpanel" aria-labelledby="executionTab" hidden>
+      <div class="execution-log-toolbar"><h2>Execution log</h2><span id="executionStatus" role="status" aria-live="polite">No run started.</span><label><input id="followLog" type="checkbox" checked /> Follow log</label><a id="reportLink" href="/results" class="hidden">Open results</a><button id="expandLogBtn" type="button" class="ghost-btn">Full screen</button></div>
+      <div id="executionLog" class="execution-log-console"><pre id="logBox" tabindex="0" aria-label="Pipeline execution log">No run started.</pre></div>
+    </section>
+  </main>
+</div>
+<dialog id="configBaseDialog" aria-labelledby="configBaseHeading"><div id="uploadedConfigBase"><h2 id="configBaseHeading">Choose the config directory</h2><p id="configBaseGuidance" class="hint"></p><div id="configBaseChoices" hidden><label for="configBaseSelect">Matching configurations</label><select id="configBaseSelect"></select></div><label for="configBaseDir">Folder path · Windows or Linux</label><input id="configBaseDir" placeholder="Paste C:\Users\…\my-project or a Linux directory" /><p class="hint">Windows drive paths are translated automatically when the server runs in WSL. If the folder is not shared with the server, import the containing folder/ZIP through Use project files, then load the JSON again.</p><p id="configBaseError" class="status err" role="alert"></p><div class="inline-tools"><button id="confirmUploadedConfigBtn" type="button">Load configuration</button><button id="cancelUploadedConfigBtn" type="button" class="ghost-btn">Cancel</button></div></div></dialog>
+<dialog id="saveConfigDialog"><form id="saveConfigForm"><h2>Save configuration</h2><label for="savedConfigName">Configuration name</label><input id="savedConfigName" required pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,79}" /><p id="saveConfigError" class="status err" role="alert"></p><div class="inline-tools"><button id="confirmSaveConfig" type="submit">Save</button><button id="cancelSaveConfig" type="button" class="ghost-btn">Cancel</button></div></form></dialog>
+<div id="filePickerModal" class="picker-modal hidden" aria-hidden="true"><div class="picker-dialog" role="dialog" aria-modal="true" aria-label="Choose a file or directory"><div class="inline-tools"><button id="pickerUpload" type="button">Upload file</button><button id="pickerNative" type="button">Native picker</button></div><div class="picker-top"><input id="pickerSearch" placeholder="Search server files…" /><button id="pickerClose" type="button">Close</button></div><div id="pickerList" class="picker-list"></div></div></div>
+<script src="critics-ui.js"></script><script src="file-picker.js"></script><script src="project-import.js"></script><script src="runner.js"></script>
+</body></html>

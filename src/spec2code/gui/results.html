@@ -1,102 +1,51 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>spec2code Results</title>
-    <script src="theme.js"></script>
-    <link rel="stylesheet" href="runner.css" />
-    <link rel="stylesheet" href="analytics.css" />
-  </head>
-  <body>
-    <div class="app-shell">
-      <aside class="hotbar">
-        <a class="brand" href="/runner" aria-label="spec2code home">
-          <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" class="brand-svg">
-              <path d="M5 12 L10 7 L10 10 L14 10 L14 14 L10 14 L10 17 Z"></path>
-              <circle cx="17" cy="12" r="2.2"></circle>
-            </svg>
-          </span>
-          <span class="brand-text">spec2code</span>
-        </a>
-        <nav class="hotbar-nav">
-          <a class="hotbar-link" href="/runner" aria-label="Runner" title="Runner">
-            <span class="hotbar-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" class="hotbar-icon-svg"><path d="M8 6 L18 12 L8 18 Z"></path></svg></span>
-            <span class="hotbar-label">Run</span>
-          </a>
-          <a class="hotbar-link active" href="/results" aria-label="Results" title="Results">
-            <span class="hotbar-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" class="hotbar-icon-svg"><rect x="5" y="5" width="6" height="6" rx="1"></rect><rect x="13" y="5" width="6" height="6" rx="1"></rect><rect x="5" y="13" width="6" height="6" rx="1"></rect><rect x="13" y="13" width="6" height="6" rx="1"></rect></svg></span>
-            <span class="hotbar-label">Results</span>
-          </a>
-          <a class="hotbar-link" href="/verify" aria-label="Verify" title="Verify">
-            <span class="hotbar-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" class="hotbar-icon-svg"><path d="M6 12.5 L10 16.5 L18 8.5"></path></svg></span>
-            <span class="hotbar-label">Verify</span>
-          </a>
-          <a class="hotbar-link hotbar-settings-link" href="/settings" aria-label="Settings" title="Settings"><span class="hotbar-glyph" aria-hidden="true"><svg viewBox="0 0 24 24" class="hotbar-icon-svg"><circle cx="12" cy="12" r="3"></circle><path fill="none" d="M12 4v2M12 18v2M4 12h2M18 12h2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M17.7 6.3l-1.4 1.4M7.7 16.3l-1.4 1.4"></path></svg></span><span class="hotbar-label">Settings</span></a>
-        </nav>
-      </aside>
-
-      <main class="workspace">
-        <header class="results-run-header">
-          <div>
-            <p id="runIdentity" class="eyebrow">Latest run</p>
-            <h1 id="runTitle">Loading results</h1>
-            <p id="resultsSummaryText" class="muted-note">Fetching the latest run data...</p>
-          </div>
-          <div class="results-header-actions">
-            <button id="refreshResultsBtn" type="button">Refresh</button>
-            <a class="secondary-action" href="/runner">Run again</a>
-            <a id="evidenceDownload" class="secondary-action" href="#" download="spec2code-evidence.json">Download evidence</a>
-          </div>
-        </header>
-
-        <div class="results-layout">
-          <section id="metricCards" class="metric-cards" aria-label="Run summary"></section>
-
-          <section class="panel full-width">
-            <div class="section-heading"><div><h2>Critic overview</h2><p>Choose a critic to focus findings and evidence.</p></div></div>
-            <div class="table-scroll"><table class="critic-table"><thead><tr><th>Critic</th><th>Status</th><th>Score</th><th>Findings</th><th>Duration</th><th>Main issue</th></tr></thead><tbody id="criticOverview"></tbody></table></div>
-          </section>
-
-          <section class="panel analysis-panel">
-            <h2>Outcome distribution</h2>
-            <div id="outcomeDistribution" class="stacked-distribution"></div>
-          </section>
-          <section class="panel analysis-panel">
-            <h2>Runtime profile</h2>
-            <p class="muted-note">Share of measured critic time; missing timings are excluded.</p>
-            <div id="runtimeProfile" class="runtime-profile"></div>
-          </section>
-
-          <section class="panel full-width findings-panel">
-            <h2>Statistics &amp; figures</h2>
-            <div id="criticAnalytics"></div>
-          </section>
-
-          <section class="panel full-width findings-panel">
-            <div class="section-heading"><div><h2>Findings</h2><p id="findingsCount">No findings loaded.</p></div></div>
-            <div class="finding-controls">
-              <input id="findingSearch" type="search" placeholder="Search diagnostics" aria-label="Search diagnostics" />
-              <select id="findingCriticFilter" aria-label="Filter by critic"><option value="">All critics</option></select>
-              <select id="findingSeverityFilter" aria-label="Filter by severity"><option value="">All severities</option><option value="error">Errors</option><option value="warning">Warnings</option><option value="info">Informational</option></select>
-            </div>
-            <div class="table-scroll"><table class="findings-table"><thead><tr><th>Severity</th><th>Critic</th><th>Location</th><th>Rule</th><th>Message</th><th></th></tr></thead><tbody id="findingsTable"></tbody></table></div>
-          </section>
-
-          <section class="panel full-width evidence-source-panel">
-            <div class="source-sidebar"><h2>Evidence</h2><div id="evidenceSummary" class="evidence-summary"></div><div id="artifactLinksResults" class="artifact-links"></div></div>
-            <div class="source-main">
-              <div class="source-tabs" role="tablist"><button class="source-tab active" data-source="c" type="button">Source</button><button class="source-tab" data-source="header" type="button">Header</button><button class="source-tab" data-source="diagnostic" type="button">Diagnostic</button></div>
-              <div id="sourceViewer" class="source-viewer" aria-label="Generated source code"></div>
-              <article id="diagnosticViewer" class="diagnostic-viewer hidden" aria-live="polite"></article>
-            </div>
-          </section>
-        </div>
-      </main>
+<html lang="en"><head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>spec2code · Results</title><script src="theme.js"></script><link rel="stylesheet" href="runner.css" /><link rel="stylesheet" href="analytics.css" />
+</head><body>
+<div class="app-shell">
+  <aside class="hotbar"><a class="brand" href="/runner">spec2code</a><nav class="hotbar-nav" aria-label="Main navigation"><a class="hotbar-link" href="/runner">Run</a><a class="hotbar-link active" href="/results" aria-current="page">Results</a><a class="hotbar-link" href="/verify">Verify</a><a class="hotbar-link hotbar-settings-link" href="/settings">Settings</a></nav></aside>
+  <main class="workspace focused-results">
+    <div hidden><p id="runIdentity"></p><span id="runTitle"></span></div>
+    <p id="resultsSummaryText" class="muted-note" role="status"></p>
+    <section id="generationFailureNotice" class="panel generation-failure" role="alert" hidden></section>
+    <nav class="run-page-navigation" aria-label="Run and attempt pages"><button id="runOverviewBtn" type="button" aria-pressed="true">Run overview</button><div id="attemptProgress" class="attempt-progress"></div></nav>
+    <p id="attemptNotice" class="hint" role="status"></p>
+    <div class="results-toolbar">
+    <nav class="result-tabs" role="tablist" aria-label="Result sections">
+      <button id="tabOverview" role="tab" aria-selected="true" aria-controls="panelOverview" data-result-tab="Overview" type="button">Attempt summary</button>
+      <button id="tabCritics" role="tab" aria-selected="false" aria-controls="panelCritics" data-result-tab="Critics" tabindex="-1" type="button">Critics</button>
+      <button id="tabCode" role="tab" aria-selected="false" aria-controls="panelCode" data-result-tab="Code" tabindex="-1" type="button">Code</button>
+      <button id="tabPrompt" role="tab" aria-selected="false" aria-controls="panelPrompt" data-result-tab="Prompt" tabindex="-1" type="button">Prompt</button>
+      <button id="tabResponse" role="tab" aria-selected="false" aria-controls="panelResponse" data-result-tab="Response" tabindex="-1" type="button">Response</button>
+      <button id="tabExecution" role="tab" aria-selected="false" aria-controls="panelExecution" data-result-tab="Execution" tabindex="-1" type="button">Execution</button>
+    </nav>
+    <div class="attempt-navigation" aria-label="Repair attempt navigation"><button id="previousAttempt" type="button" aria-label="Previous attempt">‹</button><select id="attemptSelect" aria-label="Displayed attempt"></select><button id="nextAttempt" type="button" aria-label="Next attempt">›</button></div>
+    <div class="results-header-actions"><button id="refreshResultsBtn" type="button">Refresh</button><button id="runAgainBtn" type="button" class="secondary-action">Run again</button><button id="evidenceDownload" type="button" class="secondary-action">Download evidence</button><label class="secondary-action" tabindex="0" role="button">Open result JSON<input id="resultFileInput" type="file" accept=".json" hidden /></label></div>
     </div>
-
-    <script src="analytics.js"></script>
-    <script src="results.js"></script>
-  </body>
-</html>
+    <section id="runOverviewPanel" aria-label="Full run overview">
+      <div id="runMetricCards" class="metric-cards"></div>
+      <section class="panel"><div class="section-heading"><h2>Run overview</h2><span id="fullRunIdentity" class="hint"></span></div><p id="fullRunSummary" class="hint"></p><div id="iterationAnalytics"></div></section>
+    </section>
+    <section id="panelOverview" role="tabpanel" aria-labelledby="tabOverview" class="result-panel">
+      <div id="metricCards" class="metric-cards" aria-label="Run summary"></div>
+      <section class="panel"><h2>What needs attention</h2><div id="attentionSummary"></div></section>
+      <section class="panel"><div class="section-heading"><h2>Critic overview</h2><span class="hint">Choose a critic to inspect its evidence.</span></div><div class="table-scroll"><table class="critic-table"><thead><tr><th>Critic</th><th>Outcome</th><th>Findings</th><th>Duration</th><th>Summary</th></tr></thead><tbody id="criticOverview"></tbody></table></div></section>
+    </section>
+    <section id="panelCritics" role="tabpanel" aria-labelledby="tabCritics" class="result-panel" hidden>
+      <section class="panel"><div class="section-heading"><h2>Findings</h2><span id="findingsCount" class="hint"></span></div><div class="finding-controls"><input id="findingSearch" type="search" placeholder="Search diagnostics" aria-label="Search diagnostics" /><select id="findingCriticFilter" aria-label="Filter findings by critic"><option value="">All critics</option></select><select id="findingSeverityFilter" aria-label="Filter by severity"><option value="">All severities</option><option value="error">Errors</option><option value="warning">Warnings</option><option value="info">Informational</option></select></div><div class="table-scroll"><table class="findings-table"><thead><tr><th>Severity</th><th>Critic</th><th>Location</th><th>Rule / classification</th><th>Message</th><th></th></tr></thead><tbody id="findingsTable"></tbody></table></div><article id="diagnosticViewer" class="diagnostic-viewer" hidden></article></section>
+      <section class="panel"><h2>All critics</h2><div id="criticDetail" class="critic-detail-grid"></div><div id="criticAnalytics"></div></section>
+    </section>
+    <section id="panelCode" role="tabpanel" aria-labelledby="tabCode" class="result-panel" hidden>
+      <section class="panel"><div class="section-heading"><h2>Generated artifacts</h2><select id="artifactSelect" aria-label="Displayed artifact"></select><div id="artifactLinksResults" class="artifact-links"></div></div><p id="sourcePath" class="hint"></p><div id="sourceDiagnostics" class="artifact-diagnostics"></div><div id="sourceViewer" class="source-viewer" aria-label="Source code"></div></section>
+    </section>
+    <section id="panelExecution" role="tabpanel" aria-labelledby="tabExecution" class="result-panel" hidden>
+      <section class="panel"><h2>Execution evidence</h2><div id="evidenceSummary" class="evidence-summary"></div><div id="executionAnalytics"></div></section>
+      <section class="panel"><details class="editor-details"><summary>Configuration snapshot</summary><button id="configurationDownload" type="button" class="ghost-btn">Download configuration</button><pre id="configurationViewer" class="evidence-pre"></pre></details></section>
+    </section>
+    <section id="panelPrompt" role="tabpanel" aria-labelledby="tabPrompt" class="result-panel" hidden><section class="panel"><h2>Prompt</h2><p class="hint">Prompt used for the displayed attempt, including repair feedback when applicable.</p><pre id="promptViewer" class="evidence-pre"></pre></section></section>
+    <section id="panelResponse" role="tabpanel" aria-labelledby="tabResponse" class="result-panel" hidden><section class="panel"><h2>Model response</h2><p class="hint">Raw model response for the displayed attempt.</p><pre id="responseViewer" class="evidence-pre"></pre></section></section>
+  </main>
+</div>
+<script src="analytics.js"></script><script src="results.js"></script>
+</body></html>

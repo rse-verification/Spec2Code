@@ -24,6 +24,14 @@ from openai import OpenAI
 
 load_dotenv()
 
+_PARAMETER_REJECTION_TERMS = (
+    "deprecated",
+    "unsupported",
+    "not supported",
+    "does not support",
+    "only the default",
+)
+
 
 # Prompt templating helper used by prompt assembly.
 def conditional_render(prompt: str, context: Dict[str, Any]):
@@ -61,6 +69,11 @@ def _env(key: str, default: Optional[str] = None) -> Optional[str]:
     return v if v else default
 
 
+def ollama_base_url(value: Optional[str] = None) -> str:
+    base = (value or _env("OLLAMA_BASE_URL") or "http://localhost:11434/v1").rstrip("/")
+    return base if base.endswith("/v1") else base + "/v1"
+
+
 def generation_model_unavailable_reason(provider: str, model_id: str) -> Optional[str]:
     """Filter known non-generation endpoints without an allowlist of model versions.
 
@@ -84,7 +97,7 @@ def _rejects_parameter(exc: Exception, parameter: str) -> bool:
     if getattr(exc, "status_code", None) not in {400, 422}:
         return False
     message = str(exc).lower()
-    return parameter.lower() in message and any(term in message for term in ("unsupported", "not supported", "does not support", "only the default"))
+    return parameter.lower() in message and any(term in message for term in _PARAMETER_REJECTION_TERMS)
 
 
 def _request_with_optional_temperature(create: Any, kwargs: Dict[str, Any]) -> Any:
@@ -95,6 +108,15 @@ def _request_with_optional_temperature(create: Any, kwargs: Dict[str, Any]) -> A
             raise
         without_temperature = {key: value for key, value in kwargs.items() if key != "temperature"}
         return create(**without_temperature)
+
+
+def _bedrock_rejects_parameter(exc: Exception, parameter: str) -> bool:
+    """Recognize only Bedrock validation errors about an inference field."""
+    error = getattr(exc, "response", {}).get("Error", {})
+    if error.get("Code") != "ValidationException":
+        return False
+    message = str(error.get("Message") or exc).lower()
+    return parameter.lower() in message and any(term in message for term in _PARAMETER_REJECTION_TERMS)
 
 
 @dataclass
@@ -135,6 +157,7 @@ class BedrockProvider:
             session_kwargs["profile_name"] = profile
         session = boto3.Session(**session_kwargs)
         self._client = session.client("bedrock-runtime")
+        self._unsupported_inference_fields: Dict[str, set[str]] = {}
 
     def generate(
         self,
@@ -150,19 +173,22 @@ class BedrockProvider:
         # providers (Anthropic, Nova, etc.) and avoids provider-specific payload
         # shape issues on InvokeModel.
         messages = [{"role": "user", "content": [{"text": prompt}]}]
-        inference_cfg: Dict[str, Any] = {
-            "temperature": float(temperature),
-            "maxTokens": int(max_tokens or 4096),
-        }
+        unsupported_by_model = getattr(self, "_unsupported_inference_fields", None)
+        if unsupported_by_model is None:
+            unsupported_by_model = {}
+            self._unsupported_inference_fields = unsupported_by_model
+        unsupported_fields = unsupported_by_model.setdefault(model_id, set())
+        inference_cfg: Dict[str, Any] = {"maxTokens": int(max_tokens or 4096)}
+        if "temperature" not in unsupported_fields:
+            inference_cfg["temperature"] = float(temperature)
 
         try:
             try:
                 resp = self._client.converse(modelId=model_id, messages=messages, inferenceConfig=inference_cfg)
             except Exception as exc:
-                error = getattr(exc, "response", {}).get("Error", {})
-                message = str(exc).lower()
-                if error.get("Code") != "ValidationException" or "temperature" not in message or not any(term in message for term in ("not supported", "does not support", "unsupported", "only the default")):
+                if "temperature" not in inference_cfg or not _bedrock_rejects_parameter(exc, "temperature"):
                     raise
+                unsupported_fields.add("temperature")
                 resp = self._client.converse(
                     modelId=model_id, messages=messages,
                     inferenceConfig={key: value for key, value in inference_cfg.items() if key != "temperature"},
@@ -198,9 +224,10 @@ class BedrockProvider:
             body = {
                 "anthropic_version": "bedrock-2023-05-31",
                 "max_tokens": int(max_tokens or 4096),
-                "temperature": float(temperature),
                 "messages": [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
             }
+            if "temperature" not in unsupported_fields:
+                body["temperature"] = float(temperature)
 
             resp = self._client.invoke_model(
                 modelId=model_id,
@@ -238,7 +265,7 @@ class OpenAICompatibleProvider:
     ) -> _SimpleLLMResponse:
         started = time.perf_counter()
         official = getattr(self, "_official_openai", False)
-        reasoning = official and bool(re.match(r"^(?:o[134](?:-|$)|gpt-5(?:[.-]|$))", model_id))
+        reasoning = official and bool(re.match(r"^(?:o[134](?:-|$)|gpt-[56](?:[.-]|$))", model_id))
         # Codex and pro variants require Responses rather than Chat Completions.
         responses_only = official and ("codex" in model_id or bool(re.match(r"^(?:o\d|gpt-5).*?-pro(?:-|$)", model_id)))
         if responses_only:
@@ -292,7 +319,8 @@ class OpenAICompatibleProvider:
         raw = resp.model_dump()
         return _SimpleLLMResponse(
             _text=text.strip(),
-            _raw={"provider": "openai-compatible", "model": model_id, "response": raw},
+            _raw={"provider": "openai-compatible", "model": model_id, "response": raw,
+                  "request_parameters": {key: value for key, value in kwargs.items() if key != "messages"}},
             _duration_ms=(time.perf_counter() - started) * 1000.0,
         )
 
@@ -334,7 +362,7 @@ class AnthropicProvider:
 class OllamaProvider(OpenAICompatibleProvider):
     # Ollama exposes an OpenAI-compatible API under /v1.
     def __init__(self, *, base_url: Optional[str] = None, api_key: Optional[str] = None):
-        ollama_base = base_url or _env("OLLAMA_BASE_URL", "http://localhost:11434/v1") or "http://localhost:11434/v1"
+        ollama_base = ollama_base_url(base_url)
         ollama_key = api_key or _env("OLLAMA_API_KEY", "ollama") or "ollama"
         super().__init__(base_url=str(ollama_base), api_key=str(ollama_key))
 
@@ -470,7 +498,7 @@ def _build_provider(provider_spec: Dict[str, Any]) -> Provider:
 def build_model(name: str) -> Any:
     providers, specs = _available_specs()
     provider_prefix, separator, model_id = name.partition("/")
-    if name not in specs and separator and provider_prefix in {"openai", "ollama", "vllm", "anthropic"}:
+    if name not in specs and separator and provider_prefix in {"openai", "openrouter", "ollama", "vllm", "anthropic"}:
         if not model_id:
             raise KeyError(f"Invalid model name '{name}' (missing model id).")
         reason = generation_model_unavailable_reason(provider_prefix, model_id)
@@ -484,9 +512,9 @@ def build_model(name: str) -> Any:
         elif provider_prefix == "ollama":
             provider = OllamaProvider()
         else:
-            env_prefix = "OPENAI" if provider_prefix == "openai" else "VLLM"
+            env_prefix = {"openai": "OPENAI", "openrouter": "OPENROUTER", "vllm": "VLLM"}[provider_prefix]
             base_url = _env(f"{env_prefix}_BASE_URL") or (
-                "https://api.openai.com/v1" if provider_prefix == "openai" else "http://localhost:8000/v1"
+                {"openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1", "vllm": "http://localhost:8000/v1"}[provider_prefix]
             )
             api_key = _env(f"{env_prefix}_API_KEY") or ("not-required" if provider_prefix == "vllm" else None)
             if not api_key:

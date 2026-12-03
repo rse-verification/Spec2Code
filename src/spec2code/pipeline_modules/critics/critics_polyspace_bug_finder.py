@@ -1,4 +1,5 @@
 from __future__ import annotations
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 import json
 import os
@@ -292,9 +293,11 @@ def _failure(
     *,
     metrics: Optional[Dict[str, Any]] = None,
     rule: str = "polyspace_tool_error",
+    outcome: str = "tool_error",
 ) -> CriticResult:
     return {
         "tool": "polyspace-bug-finder",
+        "outcome": outcome,
         "success": False,
         "score": 0.0,
         "summary": summary,
@@ -370,6 +373,7 @@ class PolyspaceBugFinderCritic:
             return True
         return _SEVERITY_RANK.get(str(finding.get("severity", "warning")), 1) >= _SEVERITY_RANK[fail_on]
 
+    @standardized
     def run(self, critic_input: CriticInput) -> CriticResult:
         c_file_path = os.path.abspath(str(critic_input["c_file_path"]))
         context = critic_input.get("context") or {}
@@ -396,11 +400,13 @@ class PolyspaceBugFinderCritic:
             return _failure(
                 f"Polyspace Bug Finder command not found: {executable}",
                 "Mount a licensed Linux Polyspace installation and configure its executable path.",
+                outcome="skipped",
             )
         if not _command_exists(exporter):
             return _failure(
                 f"Polyspace results export command not found: {exporter}",
                 "Mount a licensed Linux Polyspace installation and configure its exporter path.",
+                outcome="skipped",
             )
 
         include_dirs = _normalize_string_list(context.get("include_dirs"))
@@ -450,6 +456,7 @@ class PolyspaceBugFinderCritic:
                 analysis_output,
                 metrics=analysis_metrics,
                 rule="polyspace_timeout",
+                outcome="timed_out",
             )
         if analysis_exit != 0:
             diagnostic = analysis_output or f"Polyspace exited with status {analysis_exit}."
@@ -457,6 +464,7 @@ class PolyspaceBugFinderCritic:
                 "Polyspace Bug Finder analysis failed. Check installation and license diagnostics.",
                 diagnostic,
                 metrics=analysis_metrics,
+                outcome=command_failure_outcome(analysis_exit, diagnostic),
             )
 
         export_command = self._export_command(exporter, results_dir, sarif_path)
@@ -484,12 +492,14 @@ class PolyspaceBugFinderCritic:
                 combined_output,
                 metrics=metrics,
                 rule="polyspace_timeout",
+                outcome="timed_out",
             )
         if export_exit != 0:
             return _failure(
                 "Polyspace SARIF export failed.",
                 combined_output or f"Exporter exited with status {export_exit}.",
                 metrics=metrics,
+                outcome=command_failure_outcome(export_exit, combined_output),
             )
         if not os.path.isfile(sarif_path):
             return _failure(

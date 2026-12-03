@@ -188,6 +188,7 @@ def process_llm_generated_code(
 
     except Exception as e:
         out["error"] = str(e)
+        out.update(error_type="artifact_io", critics_outcome="tool_error", critics_success=False, verify_success=False, critics_repairable=False)
         return out
 
     out["write_success"] = True

@@ -348,8 +348,8 @@ function formatLocation(loc) {
 
 function criticBadge(c) {
   const status = window.Spec2CodeAnalytics.status(c);
-  const style = { passed: "ok", failed: "err", warning: "warn", unknown: "warn" }[status];
-  return `<span class="badge ${style}">${status}</span>`;
+  const style = { passed: "ok", failed: "err", tool_error: "err", timed_out: "warn", skipped: "warn", warning: "warn", unknown: "warn" }[status];
+  return `<span class="badge ${style}">${window.Spec2CodeAnalytics.label(status)}</span>`;
 }
 
 function escapeHtml(str) {

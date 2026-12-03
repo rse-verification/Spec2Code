@@ -12,6 +12,11 @@ const saveTimers = new Map();
 const saveQueues = new Map();
 
 const providers = {
+  openrouter: {
+    statusId: "openrouterApiKeyStatus",
+    fields: {},
+    secrets: { api_key: ["openrouterApiKey", "openrouterClearApiKey"] },
+  },
   openai: {
     statusId: "openaiApiKeyStatus",
     fields: {},
@@ -137,6 +142,12 @@ function renderAvailableModels(payload) {
       list.appendChild(item);
     });
     details.appendChild(list);
+    if (!(group.models || []).length) {
+      const empty = document.createElement("p");
+      empty.className = "hint";
+      empty.textContent = group.message || "No models discovered. Configure this provider and refresh.";
+      details.appendChild(empty);
+    }
     availableModels.appendChild(details);
   });
 }
@@ -232,6 +243,9 @@ async function loadSettings() {
 }
 
 Object.entries(providers).forEach(([providerId, definition]) => {
+  const card = document.querySelector(`[data-provider="${providerId}"]`);
+  card.id = `provider-${providerId}`;
+  if (window.location.hash === `#provider-${providerId}`) card.open = true;
   Object.values(definition.fields).forEach((id) => {
     element(id).addEventListener("input", () => scheduleSave(providerId));
   });

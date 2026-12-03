@@ -268,6 +268,20 @@ def _validate_and_prepare_one(cfg: Dict[str, Any], base_dir: str, *, solvers: li
             )
         critic_options[critic_name] = dict(options)
 
+    # Keep project-local VerNFR adapters independent of the caller's cwd.
+    for critic_name in ("vernfr-control-flow", "vernfr-data-flow"):
+        options = critic_options.get(critic_name, {})
+        for key in ("script_path", "interface_path"):
+            if key not in options:
+                continue
+            resolved = _optional_path(options, key, base_dir)
+            if resolved is not None:
+                value = options[key].replace("\\", "/")
+                # Existing configs may use repository-relative tools/ paths.
+                if value.startswith("tools/") and (REPO_ROOT / value).is_file():
+                    resolved = str(REPO_ROOT / value)
+                options[key] = resolved
+
     compile_opts = dict(critic_options.get("compile", {}))
 
     test_harness_path = _optional_path(cfg, "test_harness_path", base_dir)

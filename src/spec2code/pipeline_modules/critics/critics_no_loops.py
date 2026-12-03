@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
 from spec2code.pipeline_modules.subprocess_creator import run_command
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 
 _FORBIDDEN_NODE_KINDS = {
@@ -28,6 +29,7 @@ class NoLoopsCritic:
         self.clang = clang
         self.timeout = timeout
 
+    @standardized
     def run(self, inp: CriticInput) -> CriticResult:
         c_file_path = inp["c_file_path"]
         timeout = int(inp.get("timeout", self.timeout))
@@ -40,9 +42,9 @@ class NoLoopsCritic:
         stdout, stderr, completed, exit_code, timing = self._unpack_command_result(result)
         command_output = "\n".join(part for part in (stdout, stderr) if part).strip()
         if not completed:
-            return self._failure(c_file_path, "Clang AST analysis timed out.", command_output, command, timeout, timing)
+            return self._failure(c_file_path, "Clang AST analysis timed out.", command_output, command, timeout, timing, outcome="timed_out")
         if exit_code not in (0, None):
-            return self._failure(c_file_path, "Clang could not parse the generated C source.", command_output, command, timeout, timing)
+            return self._failure(c_file_path, "Clang could not parse the generated C source.", command_output, command, timeout, timing, outcome=command_failure_outcome(exit_code, command_output, default="failed_verification"))
 
         try:
             ast = json.loads(stdout)
@@ -258,6 +260,7 @@ class NoLoopsCritic:
         command: Optional[str] = None,
         timeout: Optional[int] = None,
         timing: Optional[Dict[str, float]] = None,
+        outcome: str = "tool_error",
     ) -> CriticResult:
         metrics: Dict[str, Any] = {"message": message}
         if command is not None:
@@ -269,6 +272,7 @@ class NoLoopsCritic:
         return {
             "tool": self.name,
             "success": False,
+            "outcome": outcome,
             "score": 0.0,
             "summary": message,
             "metrics": metrics,

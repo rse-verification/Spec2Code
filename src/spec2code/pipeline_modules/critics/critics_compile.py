@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Tuple
 
 from spec2code.pipeline_modules.subprocess_creator import run_command
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 
 class CompileCritic:
@@ -26,6 +27,7 @@ class CompileCritic:
 
     name = "compile"
 
+    @standardized
     def run(self, inp: CriticInput) -> CriticResult:
         c_file_path = inp["c_file_path"]
         timeout = int(inp.get("timeout", 60))
@@ -47,6 +49,7 @@ class CompileCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Compilation failed.",
+                "outcome": "tool_error",
                 "metrics": {"message": msg, "compiled_output_path": compiled_output_path},
                 "findings": [{
                     "tool": self.name,
@@ -81,6 +84,7 @@ class CompileCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Compilation failed.",
+                "outcome": "tool_error",
                 "metrics": {"message": msg, "compiled_output_path": compiled_output_path},
                 "findings": [{
                     "tool": self.name,
@@ -99,6 +103,7 @@ class CompileCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Compilation failed.",
+                "outcome": "tool_error",
                 "metrics": {"message": msg, "compiled_output_path": compiled_output_path},
                 "findings": [{
                     "tool": self.name,
@@ -124,6 +129,7 @@ class CompileCritic:
                     "success": False,
                     "score": 0.0,
                     "summary": "Compilation failed.",
+                    "outcome": "tool_error",
                     "metrics": {"message": msg, "compiled_output_path": compiled_output_path},
                     "findings": [{
                         "tool": self.name,
@@ -185,6 +191,7 @@ class CompileCritic:
             _cleanup_paths([compiled_output_path])
             msg = "Compilation timeout"
             return {
+                "outcome": "timed_out",
                 "tool": self.name,
                 "success": False,
                 "score": 0.0,
@@ -268,6 +275,7 @@ class CompileCritic:
         return {
             "tool": self.name,
             "success": False,
+            "outcome": command_failure_outcome(exit_code, raw, default="failed_verification"),
             "score": 0.0,
             "summary": "Compilation failed.",
             "metrics": {

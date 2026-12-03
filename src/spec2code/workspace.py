@@ -10,6 +10,24 @@ from typing import Any, Mapping, Optional
 
 PROJECT_MANIFEST = "spec2code.project.json"
 _PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_DISCOVERY_EXCLUDED = {"output", "outputs", "reports", "results", "gui_tmp", "picker_uploads", "node_modules", "__pycache__", "venv"}
+
+
+def is_discovery_directory(path: Path) -> bool:
+    name = path.name.lower()
+    return not path.is_symlink() and not name.startswith(".") and name not in _DISCOVERY_EXCLUDED and not name.startswith(("sample_", "attempt_"))
+
+
+def _project_files(root: Path, pattern: str) -> list[Path]:
+    """Prune generated runs, hidden folders and symlinks before walking inputs."""
+    matches = []
+    for folder, directories, files in os.walk(root, followlinks=False):
+        directories[:] = sorted(name for name in directories if is_discovery_directory(Path(folder) / name))
+        for name in sorted(files):
+            path = Path(folder) / name
+            if path.match(pattern) and not path.is_symlink():
+                matches.append(path)
+    return sorted(matches)
 
 
 @dataclass(frozen=True)
@@ -171,7 +189,7 @@ def discover_project(project_root: Path, project_id: Optional[str] = None) -> Pr
     elif headers:
         prompt_headers = {
             path.relative_to(headers).as_posix(): ""
-            for path in sorted(headers.rglob("*.h"))
+            for path in _project_files(headers, "*.h")
             if path != verification
         }
     else:
@@ -278,8 +296,10 @@ def _first_file(root: Path, names: list[str], *, recursive: bool) -> Optional[Pa
             return direct
     if recursive:
         for name in names:
-            matches = sorted(root.rglob(name))
+            matches = _project_files(root, name)
             if matches:
+                if len(matches) > 1:
+                    raise ValueError(f"Multiple '{name}' requirements files found. Select one using {PROJECT_MANIFEST}.")
                 return matches[0]
     return None
 
@@ -287,5 +307,5 @@ def _first_file(root: Path, names: list[str], *, recursive: bool) -> Optional[Pa
 def _single_match(root: Path, pattern: str) -> Optional[Path]:
     if not root.is_dir():
         return None
-    matches = sorted(path for path in root.rglob(pattern) if path.is_file())
+    matches = _project_files(root, pattern)
     return matches[0] if len(matches) == 1 else None

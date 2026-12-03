@@ -1,4 +1,5 @@
 from __future__ import annotations
+from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome, normalize_result, summarize_results
 
 import os
 import re
@@ -55,6 +56,7 @@ class ESBMCCritic:
         self.unsigned_overflow_check = bool(unsigned_overflow_check)
         self.stack_limit = _normalize_stack_limit(stack_limit)
 
+    @standardized
     def run(self, inp: CriticInput) -> CriticResult:
         c_file_path = inp["c_file_path"]
         timeout = int(inp.get("timeout", 60))
@@ -89,6 +91,7 @@ class ESBMCCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "Could not find C file.",
+                "outcome": "tool_error",
                 "metrics": {"message": msg},
                 "findings": [{
                     "tool": self.name,
@@ -107,6 +110,7 @@ class ESBMCCritic:
                 "success": False,
                 "score": 0.0,
                 "summary": "No functions to analyze with ESBMC.",
+                "outcome": "tool_error",
                 "metrics": {"message": msg},
                 "findings": [{
                     "tool": self.name,
@@ -160,6 +164,7 @@ class ESBMCCritic:
         res = run_command(cmd, timeout)
 
         timing: Dict[str, float] = {}
+        _exit_code = None
         if isinstance(res, tuple) and len(res) >= 5:
             stdout_str, stderr_str, completed, _exit_code, timing = res[0], res[1], res[2], res[3], dict(res[4] or {})
         elif isinstance(res, tuple) and len(res) == 4:
@@ -171,6 +176,7 @@ class ESBMCCritic:
         if not completed:
             msg = "ESBMC timeout"
             return {
+                "outcome": "timed_out",
                 "tool": self.name,
                 "success": False,
                 "score": 0.0,
@@ -194,6 +200,13 @@ class ESBMCCritic:
                 "raw_output": raw.strip() or msg,
             }
         parsed = _parse_esbmc_output(raw)
+        outcome = parsed.get("outcome", "passed" if parsed["success"] else "failed_verification")
+        if _exit_code not in (0, None):
+            process_outcome = command_failure_outcome(_exit_code, raw, default="tool_error" if parsed["success"] else outcome)
+            if process_outcome != outcome:
+                parsed["summary"] = f"ESBMC process failed (exit={_exit_code})."
+                parsed["findings"].append({"tool": self.name, "severity": "error", "message": parsed["summary"], "location": {"file": c_file_path}, "rule": None})
+            outcome = process_outcome
         findings = parsed["findings"]
         if findings:
             for finding in findings:
@@ -202,6 +215,7 @@ class ESBMCCritic:
 
         metrics = {
             "command": cmd,
+            "exit_code": _exit_code,
             "entry_function": entry_function,
             "timeout": timeout,
             "process_real_s": timing.get("real"),
@@ -212,7 +226,8 @@ class ESBMCCritic:
 
         return {
             "tool": self.name,
-            "success": parsed["success"],
+            "success": outcome == "passed",
+            "outcome": outcome,
             "score": 1.0 if parsed["success"] else 0.0,
             "summary": parsed["summary"],
             "metrics": metrics,
@@ -299,6 +314,8 @@ def _aggregate_esbmc_runs(
     entry_functions: List[str],
     runs: List[CriticResult],
 ) -> CriticResult:
+    runs = [normalize_result(run, ESBMCCritic.name) for run in runs]
+    outcome = summarize_results(runs)["critics_outcome"]
     successful_runs = sum(1 for run in runs if run["success"])
     success = successful_runs == len(runs)
     findings: List[Dict[str, Any]] = []
@@ -329,6 +346,7 @@ def _aggregate_esbmc_runs(
         raw_outputs.append(f"===== ESBMC entry function: {entry_function} =====\n{raw_output}".rstrip())
         run_reports.append({
             "entry_function": entry_function,
+            "outcome": run["outcome"],
             "success": bool(run["success"]),
             "score": float(run.get("score", 0.0)),
             "summary": str(run.get("summary", "")),
@@ -344,6 +362,7 @@ def _aggregate_esbmc_runs(
 
     return {
         "tool": ESBMCCritic.name,
+        "outcome": outcome,
         "success": success,
         "score": 1.0 if success else 0.0,
         "summary": f"ESBMC entry-function results: {summaries}",
@@ -374,6 +393,7 @@ def _parse_esbmc_output(output: str) -> Dict[str, Any]:
 
     if not stripped:
         return {
+            "outcome": "tool_error",
             "success": False,
             "summary": "ESBMC produced no output.",
             "metrics": metrics,
@@ -434,6 +454,7 @@ def _parse_esbmc_output(output: str) -> Dict[str, Any]:
     if "verification unknown" in lower:
         metrics["verification_status"] = "unknown"
         return {
+            "outcome": "tool_error",
             "success": False,
             "summary": "ESBMC verification result is unknown.",
             "metrics": metrics,
@@ -452,6 +473,7 @@ def _parse_esbmc_output(output: str) -> Dict[str, Any]:
     if error_line:
         metrics["verification_status"] = "error"
         return {
+            "outcome": "tool_error",
             "success": False,
             "summary": "ESBMC failed.",
             "metrics": metrics,
@@ -467,6 +489,7 @@ def _parse_esbmc_output(output: str) -> Dict[str, Any]:
     return {
         "success": False,
         "summary": "ESBMC output did not contain a verification result.",
+        "outcome": "tool_error",
         "metrics": metrics,
         "findings": [{
             "tool": ESBMCCritic.name,
