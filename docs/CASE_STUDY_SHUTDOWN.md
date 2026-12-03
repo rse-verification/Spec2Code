@@ -2,8 +2,13 @@
 
 ## Status
 
-- Supported in this OSS package.
+- The runner supports this case study when its required assets are installed.
 - Included GUI template: `config/gui_templates/shutdown-algorithm-template.json`.
+- The template references external input files; selecting it does not create or
+  download the natural-language requirements, interface, or verification header.
+  If these are absent, use **Use project files** with an existing/imported case study or
+  install the required files below. GUI template runs report missing inputs
+  before starting a pipeline job.
 
 ## Required Assets
 

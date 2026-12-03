@@ -1,41 +1,158 @@
-# Reports, project input and model selection
+# Configurations, inputs and results
 
-## Critic statistics and figures
+## One configuration editor
 
-The Results page and generated `reports/last-run.html` share a **Statistics & figures** dashboard. It works with existing sample `output.json` files and does not require a chart CDN.
+Runner has one form. The previous Project / Template / Advanced modes are
+replaced by **New**, **Load configuration**, **Save**, **Save as…**, and
+**Download JSON**.
 
-Figures cover critic outcomes, per-critic scores, measured runtime, diagnostic severity, findings per critic, frequent rules, source hotspots, proof obligations, and reported binary/memory usage and limits. New pipeline runs also retain a compact `generation_attempts` history for repair progress and attempt-duration charts.
+- **Load configuration** opens your computer's file picker directly (the Windows
+  picker when using a Windows browser, including with a WSL server). Choose a
+  JSON file to populate the form. **Saved & templates** separately opens the
+  workspace/template list and server-path loader.
+- Named files are ordinary CLI-compatible JSON arrays stored in
+  `<workspace>/configs/<name>.json`. Save updates the loaded named file; Save as
+  creates a new one. Concurrent/stale overwrites are rejected with a reload or
+  Save as message.
+- Download JSON exports all run definitions with resolved paths. It is usable
+  by the CLI on the same server/filesystem. For another machine, update the
+  paths or select its local project inputs; exports are not project archives.
+- Relative paths from server files are resolved against the source config's
+  directory. For uploads, spec2code matches the **filename and JSON contents**
+  against the repository config directory and configured workspace/input/project
+  roots. One unique match resolves the base automatically. Multiple matches
+  show a location selector; the server never arbitrarily chooses between them.
+  Generated-output/hidden/symlink directories are excluded, and an incomplete
+  bounded search also requires an explicit choice.
+- If no match exists, paste the Windows folder path (Explorer's quoted **Copy as
+  path** is accepted) or a Linux directory. WSL translates Windows paths using
+  `wslpath`, honoring custom drive mounts. Native Windows servers use Windows
+  paths directly; remote Linux/Docker servers need their actual mounted paths.
+  If the files are not shared with the server, import the containing folder/ZIP
+  using **Use project files**, then load the config again. This preserves its
+  relative directory structure. Absolute-path uploads need no base directory.
+  Legacy `input/`, `output/`,
+  `case_studies/` roots and repository `tools/` paths remain recognized.
+- JSON arrays containing multiple runs show a **Run definition** selector.
+  **Execute** chooses the selected run or the whole batch. Editing one run
+  preserves the others. Unexposed/unknown options remain in the JSON.
+- **Advanced configuration · JSON** edits the whole array. Apply JSON updates
+  the form. Pending JSON edits must be applied before saving or running.
+- Models unavailable in the current provider catalog remain selected and are
+  labeled unavailable. Configure or remove them before running; they are never
+  silently dropped. Provider credentials stay in Settings and are not added to
+  exported configs from the runtime environment.
 
-Each populated figure has an exact-value table and **Download SVG** for use in documents. Summary statistics include the pass rate, failed/unknown counts, distinct affected source lines, unlocated diagnostics, total measured critic time, median time, and timing coverage.
+Programs per model, temperature and repair iterations are vertically stacked in
+a compact Run settings panel. Temperature zero is preserved. Repair iterations
+exclude the initial generation (`max_generation_iterations = repairs + 1`).
 
-Statistics describe the displayed sample's final attempt, rather than combining models or samples. A critic's explicit `success` flag takes precedence over its numeric score. Missing timings/scores are not interpreted as zero, and empty critic results are not a pass. Tool-specific scores are not averaged into a quality grade. Proof and resource figures show an empty state when their critics did not report measurements. Repair history is available only for newly generated sample results.
+## Input selection
 
-## Choose a folder or files
+**Use project files** fills the editor from an existing managed project or
+imports a browser-selected folder, set of files, or ZIP. This is an input action,
+not a separate configuration mode. Folder/file import works with Docker.
 
-In Runner **Project Mode**:
+Review requirements, `.is` interface, headers directory and optional verification
+header before import. Relative directories and filenames are preserved. A
+manifest is generated so nonstandard filenames work without manual renaming.
+Browser import accepts up to 5000 files totaling 50 MB. Choose another project
+name to import a new version; existing projects are not overwritten.
 
-1. Choose **Choose folder** or **Choose files**. This uses your browser's file picker and works when the server runs in Docker.
-2. Review the project name and the detected requirements file, `.is` interface, headers directory, and optional verification header. Select a different file from the dropdown when detection is ambiguous. Requirements may have any filename; no renaming or handwritten JSON is needed.
-3. Click **Import selected files**. The server preserves filenames and relative directories, writes a project manifest, and derives include paths and prompt headers. Imported files are kept in the managed workspace.
-4. Select models and critics, then run. Advanced path overrides remain available.
+Automatic discovery excludes output/results/report folders, hidden directories,
+symlinks and `sample_*`/`attempt_*` run folders. Ambiguous requirements need an
+explicit `spec2code.project.json` selection.
 
-Browser import accepts up to 5000 files totaling 50 MB. Existing project names are not overwritten; choose a new name to import another version. ZIP import remains available. A requirements file alone is not sufficient: generation also needs an interface and a headers directory (which may be the project root).
+Individual **Choose** buttons offer existing server paths, a browser file upload,
+or the server's native picker. Related source/header files should be imported
+together to preserve include structure. Inputs can also be entered directly.
 
-Individual **Pick** buttons now open an explicit choice of existing server paths, **Upload file**, or **Native picker**. Native pickers run on the server machine; browser uploads read files from your computer. For related C/header files, project import preserves their relative include structure.
+Enabled critics show essential settings; **More options** expands advanced
+controls. Collapsing preserves the values. Disabled critics are compact rows.
+Frama-C's verification header is specified once in Inputs. VerNFR control/data
+checks retain separate options in pipeline JSON; the standalone Verify page
+continues to support its combined VerNFR selector.
 
-## Model discovery and compatibility
+## Model providers
 
-Runner uses searchable checkboxes, grouped by provider. Selections survive filtering and refresh. Known embedding, image/audio/video, reranking, legacy completion-only and specialized tool-workflow models are disabled with a reason. Provider YAML aliases are also selectable when their credentials are configured.
+Selected models appear as compact removable chips. Use the **+** (Add model)
+button to search or filter by OpenAI, OpenRouter, Anthropic, Bedrock, Ollama,
+or vLLM. Providers with no discovered models show configuration guidance.
 
-Discovery and invocation use the same `OPENAI_BASE_URL`. Keyless vLLM endpoints use the same placeholder API key for both operations. OpenAI reasoning models omit unsupported temperature settings; Codex/pro variants use Responses. Explicit unsupported-temperature or token-parameter responses have bounded compatibility retries. Authentication, quota and other errors are not treated as parameter errors. Bedrock discovery retains active inference profiles and on-demand text model IDs, and reports separate profile/foundation discovery errors.
+Add the OpenRouter key in **Settings → OpenRouter**, or set
+`OPENROUTER_API_KEY` in the server environment/`.env`. IDs use
+`openrouter/<vendor>/<model>`. The vendor/model ID is preserved for inference.
+The connection test validates `/key`; discovery filters advertised non-text
+modalities. `OPENROUTER_BASE_URL` supports compatible proxies/testing. A listed
+model is not a guarantee of inference access or credit.
 
-**Selectable** means that the configuration and known API capabilities are compatible. Model listing does not test inference permissions, subscription access, context limits or available quota. No inference requests are made just to populate the selection list.
+Ollama accepts either its server root or `/v1` URL consistently. Direct OpenAI
+reasoning and Responses-only variants use the corresponding request handling;
+unsupported parameter errors have bounded compatibility retries. Authentication
+and quota errors are not treated as parameter errors. No inference request is
+made merely to populate the model list.
+
+## Focused result tabs
+
+The live Results page and generated `reports/last-run.html` use the same template
+and renderer, without a chart CDN.
+
+The run overview summarizes attempts, generation failures, findings and measured
+runtime. Select an attempt to inspect its evidence in the tabs below; historical
+attempts load their saved artifacts when available. Totals are marked partial
+when older records lack finding counts. Generation failures are shown explicitly,
+not as a successful empty set of critic checks.
+
+Diagnostic markers expose details on hover or keyboard focus. Frama-C details
+include named unproved goals, and MISRA findings retain their rule classification.
+
+| Tab | Content |
+| --- | --- |
+| Overview | Overall verdict, operational blockers, stop reason, important issues and a compact critic table |
+| Critics | All findings or one critic's findings, relevant metrics/charts, commands and raw tool evidence |
+| Code | C/header source, diagnostic markers and verification artifact access |
+| Prompt | Full prompt used for the displayed attempt, including repair feedback |
+| Response | Raw model response for the displayed attempt |
+| Execution | Attempt history, measured runtime and config snapshot |
+
+Selecting a critic in Overview opens its details. A finding's **View** action
+shows the full diagnostic and can jump to its source line when the artifact is
+available. Tool/timeout/skip outcomes remain distinct from code failures.
+
+There is no default grid of generic charts. Proof charts belong to Frama-C;
+memory/binary-size charts belong to their respective critics. They appear only
+when data is reported and identify the owner. Execution shows measured critic
+runtime as a pie chart when available: slices use measured seconds, with exact
+seconds and percentages in the legend/table. Missing timings remain unknown and
+are excluded from the shares. All-zero measurements have a neutral empty state.
+Execution and run-overview timing charts separate measured model invocation,
+critic and remaining elapsed time using consistent categories and colors.
+Missing measurements remain unknown rather than being treated as zero.
+Execution shows repair/attempt figures only when multiple attempts
+exist. Useful figures still support SVG downloads and exact-value tables.
+
+Runner's execution log supports fullscreen, auto-follow and reconnecting to the
+same job after a temporary connection loss. Reconnecting does not start another run.
+
+New generation runs retain an effective `configuration` snapshot in each result
+and a CLI `config.json` beside `output_pipeline.json`. **Run again** loads that
+snapshot into Runner. Existing older results remain readable but cannot recreate
+a missing config snapshot. **Download evidence** exports the sample itself.
+
+Offline reports embed result data and source/header text. External artifacts and
+Run again need the server; download the configuration from Execution to reuse it.
+The six tabs support keyboard navigation, and Overview stays graph-free on
+narrow screens too.
 
 ## Developer checks
 
-```text
-python -m pytest tests/unit/gui tests/unit/pipeline_modules/test_llms.py tests/unit/core/test_pipeline_executor.py tests/unit/test_workspace.py -q
-node --test tests/unit/gui/test_analytics.cjs
+```sh
+python -m pytest -m "not native and not e2e" -q
+node --test tests/unit/gui/test_analytics.cjs tests/unit/gui/test_run_monitor.cjs
 ```
 
-The optional Playwright test exercises folder upload, file roles, model selection, submitted configuration, live charts, SVG download and the offline report. With Playwright and its Chromium browser installed, set `SPEC2CODE_BROWSER_TESTS=1` and run `python -m pytest tests/unit/gui/test_browser_workflows.py -q`. To use a compatible system browser instead, set `SPEC2CODE_BROWSER_CHANNEL` (for example, `msedge`).
+With Playwright's Chromium installed, set `SPEC2CODE_BROWSER_TESTS=1` and run
+`python -m pytest -m e2e -q`. The browser test covers config round-trips, zero
+temperature, automatic uploaded-config matching, batch/unknown options, unavailable models, input import, critic
+foldouts, Run again, focused result tabs, source navigation, SVG export,
+mobile layout and offline reports.

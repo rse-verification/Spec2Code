@@ -6,6 +6,8 @@ Use this page as the entry point to the docs set.
 
 - Install and run: [INSTALLING_AND_RUNNING.md](INSTALLING_AND_RUNNING.md)
 - Architecture: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Configurations, inputs and results: [REPORTS_AND_INPUTS.md](REPORTS_AND_INPUTS.md)
+- Testing and CI: [TESTING.md](TESTING.md)
 - Extension index: [EXTENDING.md](EXTENDING.md)
 
 ## Implementation Guides

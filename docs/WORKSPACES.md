@@ -24,9 +24,13 @@ Start the application with:
 docker compose up --build
 ```
 
-Open `http://127.0.0.1:8080/runner`, leave **Project Mode** selected, and
-import a project ZIP. The ZIP may contain the project files directly or one
+Open `http://127.0.0.1:8080/runner`, choose **Use project files**, and
+import a project ZIP or folder into the unified config editor. The ZIP may contain the project files directly or one
 wrapper directory.
+
+Use **Save** or **Save as…** to retain named JSON configurations in `configs/`
+inside the workspace. **Load configuration** restores their inputs, models,
+run settings and critic options. See [Configurations and results](REPORTS_AND_INPUTS.md).
 
 ## Automatic Discovery
 

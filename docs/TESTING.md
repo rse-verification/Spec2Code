@@ -22,7 +22,7 @@ Portable Python unit and integration tests (no installed C tools or browser need
 
 ```sh
 python -m pytest -m "not native and not e2e" -q
-node --test tests/unit/gui/test_analytics.cjs
+node --test tests/unit/gui/test_analytics.cjs tests/unit/gui/test_run_monitor.cjs
 ```
 
 Full Python suite, including native-tool tests where tools are installed:
@@ -45,6 +45,17 @@ SPEC2CODE_BROWSER_TESTS=1 python -m pytest -m e2e -q
 python -m pytest -m "native and not slow" -q -ra
 ```
 
+The standalone results-navigation regression uses mocked HTTP responses and needs
+Playwright's Chromium but no running server:
+
+```sh
+python tests/unit/gui/results_navigation_check.py
+```
+
+Set `PLAYWRIGHT_CHANNEL=msedge` to use an installed Microsoft Edge instead.
+The JavaScript monitor tests cover reconnection, retained logs and unknown jobs
+without launching a browser.
+
 Polyspace remains opt-in through `POLYSPACE_INTEGRATION=1` and requires an installed licensed toolchain. Use `-ra` to review skipped tests rather than treating unavailable tools as successful checks.
 
 ## Classification and isolation
@@ -62,7 +73,7 @@ Polyspace remains opt-in through `POLYSPACE_INTEGRATION=1` and requires an insta
 
 Portable cases use a fixture critic to test first-attempt success, malformed-output repair, critic-failure repair, exhausted attempt budgets, and multiple models/samples. They validate saved evidence and report assets. A separate native test launches `python -m spec2code.cli.run_pipeline` in a child process and uses real GCC to reject a faulty implementation, then compile its repair.
 
-The CLI currently returns zero when orchestration completes, including exhausted repair attempts. Verification success is recorded in `critics_success`/`verify_success`, and the tests explicitly check this distinction.
+The CLI returns zero by default when orchestration completes, including exhausted repair attempts. Use `--fail-on-critic-failure` to return 1 if any final sample fails or has incomplete checks. Tests cover both modes, earlier batch failures followed by success, and infrastructure failures that stop code repair. See [Critic outcomes](CRITIC_OUTCOMES.md).
 
 ## Model-output contract
 

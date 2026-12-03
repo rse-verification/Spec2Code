@@ -5,6 +5,7 @@
 - [Install and run](docs/INSTALLING_AND_RUNNING.md)
 - [Managed workspaces](docs/WORKSPACES.md)
 - [Testing and GitHub Actions](docs/TESTING.md)
+- [Critic outcomes and CLI exit status](docs/CRITIC_OUTCOMES.md)
 - [Add a critic](docs/ADDING_CRITICS.md)
 - [Critic extensibility plan](docs/CRITIC_EXTENSIBILITY_PLAN.md)
 - [Browse all docs](docs/README.md)
@@ -119,7 +120,7 @@ docker compose up --build
 ```
 
 This creates one ignored `spec2code-workspace/` directory and exposes the GUI
-at `http://127.0.0.1:8080/runner`. Import a project ZIP in Project Mode; no
+at `http://127.0.0.1:8080/runner`. Load a configuration or import a ZIP/folder through **Use project files**; no
 individual input, header, case-study, or output mounts are required. See
 [Managed workspaces](docs/WORKSPACES.md).
 
@@ -156,6 +157,12 @@ Tool versions are Docker build arguments. Defaults are `DEBIAN_VERSION=trixie`,
 `OPAM_VERSION=2.5.2`, `Z3_VERSION=4.16.0`, `CVC5_VERSION=1.2.0`, and
 `CPPCHECK_VERSION=2.21.0`, and `ESBMC_VERSION=7.6`:
 
+The OPAM manifest additionally pins Alt-Ergo to 2.6.4 and VerNFR to an exact
+revision. The image starts the GUI as UID/GID 10001, uses `tini` for signal
+forwarding and child reaping, and checks `/runner` for health. Mutable state
+belongs in `/data`; bind-mounted workspace directories must be writable by that
+user. To open a shell rather than start the GUI, append `bash` as below.
+
 ```bash
 docker build -f dockerfile \
   --build-arg DEBIAN_VERSION=trixie \
@@ -187,7 +194,7 @@ cd /workspace
 PYTHONPATH=src python3 -m spec2code.cli.run_pipeline --config config/gui_templates/shutdown-algorithm-template.json
 ```
 
-Default template config (`config/gui_templates/shutdown-algorithm-template.json`) uses `test-llm-shutdown` (mock model), so it runs without cloud credentials or local Ollama.
+The shutdown template uses `test-llm-shutdown` (mock model), so it needs no cloud credentials or local Ollama once its referenced case-study files are installed. Templates do not include or download missing input files.
 
 ## Run With Existing Container
 
@@ -199,9 +206,9 @@ cd /workspace
 PYTHONPATH=src python3 -m spec2code.cli.run_pipeline --config config/gui_templates/shutdown-algorithm-template.json
 ```
 
-## GUI Runner (MVP)
+## GUI Runner
 
-You can launch a local web UI to run pipeline templates without editing JSON manually:
+You can launch a local web UI to load, edit, save and run configurations:
 
 ```bash
 PYTHONPATH=src python -m spec2code.gui.run_server --host 127.0.0.1 --port 8080
@@ -223,11 +230,13 @@ Then open:
 
 The UI provides:
 
-- `/runner` page: template mode and custom JSON mode
-- `/results` page: embedded latest report and quick analytics (bar/pie charts)
+- `/runner` page: one configuration editor with load/save, JSON download, project input import and batch support
+- `/results` page: Overview, Critics, Code, Prompt, Response and Execution tabs, shared with exported HTML reports
 - `/settings` page: appearance, provider credentials, connection checks, and endpoints
-- theme options (Indigo/Monokai/Sunrise/Slate)
+- dark/light appearance settings
 - run logs and warning hints (e.g., missing Why3)
+
+See [Configurations, inputs and results](docs/REPORTS_AND_INPUTS.md) for the workflow.
 
 Provider secrets are never returned to the browser. They are stored in the OS
 keyring when one is available, with an encrypted local fallback for headless

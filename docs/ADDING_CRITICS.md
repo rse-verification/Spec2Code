@@ -1,5 +1,9 @@
 # Adding Critics
 
+Critics use the shared [outcome contract](CRITIC_OUTCOMES.md): report code
+failures separately from tool errors, timeouts and unavailable checks so the
+pipeline can decide whether automatic code repair is appropriate.
+
 This guide covers the full path for a new critic: runtime class, registry entry, GUI controls, external tool placement, and tests.
 
 ## TL;DR (Current Fast Path)

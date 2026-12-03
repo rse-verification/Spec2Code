@@ -38,8 +38,10 @@ This document explains the runtime flow and key reusable modules in `spec2code`.
   - `src/spec2code/pipeline_modules/config_loader.py`
 - Plug-in style critics dispatch:
   - `src/spec2code/pipeline_modules/critics/critics_runner.py`
-- Generic run-output viewer pattern:
-  - `src/spec2code/gui/index.html`
+- Shared live/offline results viewer:
+  - `src/spec2code/gui/results.html`, `results.js`, `analytics.js`
+- Unified configuration editor and named-config persistence:
+  - `src/spec2code/gui/runner.html`, `runner.js`, `configurations.py`
 
 ## Extension Entry Points
 

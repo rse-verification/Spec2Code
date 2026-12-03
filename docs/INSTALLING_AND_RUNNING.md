@@ -10,7 +10,7 @@ The easiest setup uses one managed workspace:
 docker compose up --build
 ```
 
-Open `http://127.0.0.1:8080/runner`, import a project ZIP in Project Mode, and
+Open `http://127.0.0.1:8080/runner`, load a configuration or choose **Use project files** to import a ZIP/folder, and
 run it. Compose persists projects, settings, outputs, reports, and temporary
 files under `./spec2code-workspace`. See [WORKSPACES.md](WORKSPACES.md).
 
