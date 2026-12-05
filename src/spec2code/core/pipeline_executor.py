@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 from spec2code.core.artifacts import PipelineSettings, _copy_tree_flat, _ensure_dir, process_llm_generated_code
 from spec2code.core.llm_output_parser import ModelOutputError, extract_llm_response_info
 from spec2code.core.spec_injection import _inject_module_state_constants
+from spec2code.core.generation_policy import annotation_violation
 from spec2code.pipeline_modules.filesystem_io import copy_files, export_json, write_file
 from spec2code.pipeline_modules.runtime import Runtime
 from spec2code.pipeline_modules.config_loader import PreparedConfig
@@ -471,6 +472,17 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> bool
                 entry["configuration"] = configuration
                 entry["sample_index"] = i
                 entry["generation_iteration"] = gen_iter
+
+                policy = configuration.get("generation_policy")
+                if policy is not None and "error" not in entry:
+                    violation = annotation_violation(policy, entry["code"], entry["generated_header"])
+                    if violation:
+                        entry.update(
+                            error=violation, error_type="generation_policy",
+                            critics_outcome="failed_verification", critics_repairable=True,
+                            critics_success=False, verify_success=False, critics_results=[],
+                            verify_message="Generated annotations violated the generation policy; critics were not run.",
+                        )
 
                 if "error" not in entry:
                     base = cfg.case_study

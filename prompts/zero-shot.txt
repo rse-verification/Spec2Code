@@ -20,8 +20,7 @@ Core obligations:
 1) Implement exactly the entry function prototype(s) from input_interface (byte-for-byte).
 2) Generate both .c and .h.
 3) Header must have include guard and declare exactly the required prototype(s).
-4) Do not add extra externally visible functions; helpers must be static.
-5) Do not emit ACSL in the .c.
+{{generation_instructions}}
 6) Use types/macros from input_headers exactly; do not redefine them.
 
 Include synthesis (MANDATORY):
@@ -82,4 +81,4 @@ input_headers:
 {{input_headers}}
 
 input_types_header_filename:
-{{input_types_header_filename}}
+{{input_types_header_filename}}{{verification_prompt_input}}

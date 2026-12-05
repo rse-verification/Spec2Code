@@ -252,6 +252,17 @@ def test_framac_analyze_output_full_success_branch():
     assert result["metrics"]["total_goals"] == 3
 
 
+@pytest.mark.parametrize("diagnostic", [
+    "[wp] [Failed] (Doomed) typed_step_wp_smoke_dead_code_s1 (Qed)",
+    "[wp] Warning: Statement specifications not yet supported (skipped).",
+])
+def test_full_goal_counts_cannot_hide_reported_incomplete_verification(diagnostic):
+    critic = critics_framac_wp.FramaCWPCritic(solvers=["z3"], wp_timeout=2)
+    result = critic._analyze_output(f"{diagnostic}\nProved goals: 3 / 3\n", "main.c", "frama-c cmd")
+    assert result["success"] is False
+    assert result["findings"]
+
+
 @pytest.mark.unit
 @pytest.mark.critics
 def test_framac_analyze_output_partial_failure_branch():

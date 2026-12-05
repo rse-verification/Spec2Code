@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 
+from spec2code.core.generation_policy import resolve_policy
 from spec2code.workspace import WorkspacePaths, apply_project_defaults, is_discovery_directory
 
 _LOCK = threading.Lock()
@@ -92,6 +93,11 @@ def config_array(data):
     if not isinstance(data, list) or not data or not all(isinstance(item, dict) for item in data):
         raise ValueError("Configuration must be a non-empty JSON array of run objects.")
     for index, cfg in enumerate(data, 1):
+        if "generation_policy" in cfg:
+            try:
+                resolve_policy(cfg["generation_policy"])
+            except ValueError as exc:
+                raise ValueError(f"Run {index}: {exc}") from exc
         for key in ("llms_used", "critics", "include_dirs"):
             if key in cfg and (not isinstance(cfg[key], list) or not all(isinstance(value, str) for value in cfg[key])):
                 raise ValueError(f"Run {index}: {key} must be a list of strings.")

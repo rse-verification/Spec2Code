@@ -1,5 +1,6 @@
 import os
 import json
+import re
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
@@ -183,7 +184,11 @@ def _format_input_headers(value: Any) -> str:
     return "\n\n".join(blocks)
 
 
-def format_prompt(template_type: str, case_study_inputs: Dict[str, Any]) -> str:
+def format_prompt(
+    template_type: str, case_study_inputs: Dict[str, Any], *,
+    generation_instructions: str = "4) Do not add extra externally visible functions; helpers must be static.\n5) Do not emit ACSL in the .c.",
+    verification_prompt_input: str = "",
+) -> str:
     templates = load_prompt_templates()
 
     if template_type not in templates:
@@ -195,14 +200,23 @@ def format_prompt(template_type: str, case_study_inputs: Dict[str, Any]) -> str:
             f"and ensure it contains content."
         )
 
-    for key, value in case_study_inputs.items():
-        if key == "input_headers":
-            replacement = _format_input_headers(value)
-        else:
-            replacement = value if isinstance(value, str) else json.dumps(value)
-        selected_template = selected_template.replace(f"{{{{{key}}}}}", replacement)
+    inputs = {
+        **case_study_inputs,
+        "generation_instructions": generation_instructions,
+        "verification_prompt_input": verification_prompt_input,
+    }
 
-    return selected_template
+    def replace(match):
+        key = match.group(1)
+        if key not in inputs:
+            return match.group()
+        value = inputs[key]
+        if key == "input_headers":
+            return _format_input_headers(value)
+        return value if isinstance(value, str) else json.dumps(value)
+
+    # Render once so placeholder-like text inside supplied files stays literal.
+    return re.sub(r"\{\{(\w+)\}\}", replace, selected_template)
 
 
 # ----------------------------

@@ -9,6 +9,49 @@ from spec2code.pipeline_modules import config_loader
 from tests.support.factories import build_config_dict, write_config, write_shutdown_case_study
 
 
+def test_generation_policy_renders_only_selected_inputs_and_resolves_wp_options(tmp_path):
+    paths = write_shutdown_case_study(tmp_path)
+    cfg = build_config_dict(paths)
+    verification_header = tmp_path / "trusted.h"
+    verification_header.write_text("/* trusted contract fixture: {{input_interface}} */", encoding="utf-8")
+    cfg.update(
+        critics=["framac-wp"], verification_header_path=str(verification_header),
+        critic_options={"framac-wp": {"rte": False, "smoke_tests": False}},
+        generation_policy={
+            "preset": "custom", "functions": "static-helpers", "annotations": "helpers",
+            "include_headers": False, "include_verification_header": True,
+        },
+    )
+    path = tmp_path / "config.json"
+    write_config(path, [cfg])
+    item = config_loader.load_and_prepare_configs(str(path), solvers=["z3"])[0]
+    assert "Static helper functions are allowed." in item.filled_prompt
+    assert "Do not emit ACSL in the .c." not in item.filled_prompt
+    assert "trusted contract fixture: {{input_interface}}" in item.filled_prompt
+    assert "typedef bool tB;" not in item.filled_prompt
+    assert item.case_study_inputs.input_headers
+    assert item.raw_config["generation_policy"]["loops"] == "forbid"
+    assert item.critic_options["framac-wp"]["verification_header_template_path"] == str(verification_header)
+    assert item.critics_instances[0].smoke_tests and item.critics_instances[0].rte
+
+
+@pytest.mark.parametrize("policy,critics,options,message", [
+    ({"preset": "modular-verified"}, ["compile"], {}, "requires the framac-wp critic"),
+    ({"preset": "modular-verified"}, ["framac-wp"], {"framac-wp": {"inline-calls": "helper"}}, "inlining disabled"),
+    ({"preset": "modular-verified"}, ["framac-wp"], {"framac-wp": {"inline_calls": "helper"}}, "inlining disabled"),
+    ({"preset": "loop-verified"}, ["no-loops"], {}, "no-loops critic"),
+    ({"include_verification_header": True}, ["compile"], {}, "requires a verification header"),
+])
+def test_policy_conflicts_fail_before_generation(tmp_path, policy, critics, options, message):
+    cfg = build_config_dict(write_shutdown_case_study(tmp_path))
+    cfg.pop("verification_header_path", None)
+    cfg.update(generation_policy=policy, critics=critics, critic_options=options)
+    path = tmp_path / "config.json"
+    write_config(path, [cfg])
+    with pytest.raises(ValueError, match=message):
+        config_loader.load_and_prepare_configs(str(path), solvers=[])
+
+
 @pytest.mark.unit
 def test_load_and_prepare_configs_success(tmp_path, monkeypatch):
     paths = write_shutdown_case_study(tmp_path)

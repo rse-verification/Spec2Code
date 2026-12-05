@@ -47,6 +47,45 @@ Programs per model, temperature and repair iterations are vertically stacked in
 a compact Run settings panel. Temperature zero is preserved. Repair iterations
 exclude the initial generation (`max_generation_iterations = repairs + 1`).
 
+## Generation policy
+
+Runner's **Generation policy** selector builds instructions for each run. **Existing
+prompt** leaves the original instructions in place and omits `generation_policy`
+from the JSON.
+
+| Preset | Functions | Loops | Generated ACSL | Assertions |
+| --- | --- | --- | --- | --- |
+| Restricted | Interface entry functions only | Forbidden | None | None |
+| Modular C | Interface entries and static helpers | Forbidden | None | None |
+| Modular verified | Interface entries and static helpers | Forbidden | Static helper contracts | ACSL |
+| Loop verified | Interface entries and static helpers | Require invariant, assigns and variant | Static helper contracts and loop annotations | ACSL |
+
+Use **Custom** to choose those settings independently, including runtime assertions
+or loops without required annotations. The natural-language requirements and interface
+are always included. Custom can omit manifest header bodies while retaining their
+names and descriptions, or include the supplied verification header as read-only
+reference. These settings affect prompt text only; they do not remove files from
+compilation or verification.
+
+For the CLI, add `"generation_policy": {"preset": "modular-verified"}` to a run
+object. A custom policy can supply `functions` (`entry-only`, `static-helpers`),
+`loops` (`forbid`, `allow`, `invariants`), `annotations` (`none`, `helpers`),
+`assertions` (`none`, `runtime`, `acsl`, `both`), and the booleans `include_headers`
+and `include_verification_header`. Omitted custom options use Restricted defaults
+and include manifest header bodies. Per-attempt evidence includes the resolved
+policy in the configuration snapshot and the rendered prompt in the **Prompt** tab.
+
+Generated ACSL requires Frama-C WP with inlining disabled; runtime-error and
+smoke checks are enabled automatically. The pipeline screens generated ACSL
+before running critics. It accepts helper contracts only immediately before
+static definitions and limits annotation forms to those selected; supplied
+entry-point contracts are still used by WP through the verification header.
+Rejected annotations are saved as repair feedback. This screening is not a
+full C or ACSL parser. Function structure, loop use and runtime assertions are
+prompt instructions; enable the `no-loops` critic if loop restrictions must be
+checked. A policy that allows loops is incompatible with that critic. Runtime
+assertions can change executable behavior.
+
 ## Input selection
 
 **Use project files** fills the editor from an existing managed project or

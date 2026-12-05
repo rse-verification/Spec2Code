@@ -288,22 +288,25 @@ class FramaCWPCritic:
             result = self._result(False, 0, 0, "No proof obligations were evaluated.", output, [], native_base, outcome="skipped")
             result["reason"] = "no_proof_obligations"
             return result
-        success = proved == total
+        findings = self._extract_unproved_details(output, c_file_path)
+        if "Statement specifications not yet supported (skipped)." in output:
+            findings.append({
+                "tool": self.name,
+                "severity": "error",
+                "message": "Frama-C skipped unsupported statement specifications.",
+                "location": {"file": c_file_path},
+                "rule": None,
+            })
+        success = proved == total and not findings
         summary = "Verification succeeded." if success else "Verification failed."
-
-        findings: List[Finding] = []
-        if not success:
-            findings = self._extract_unproved_details(output, c_file_path)
-            if not findings:
-                findings.append(
-                    {
-                        "tool": self.name,
-                        "severity": "error",
-                        "message": "Not all goals proved; Frama-C did not report individual unproved goal identifiers. Inspect the raw proof output.",
-                        "location": {"file": c_file_path},
-                        "rule": None,
-                    }
-                )
+        if not success and not findings:
+            findings.append({
+                "tool": self.name,
+                "severity": "error",
+                "message": "Not all goals proved; Frama-C did not report individual unproved goal identifiers. Inspect the raw proof output.",
+                "location": {"file": c_file_path},
+                "rule": None,
+            })
 
         return self._result(
             success=success,

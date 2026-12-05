@@ -98,6 +98,12 @@ def test_unified_config_roundtrip_and_focused_results(tmp_path, monkeypatch):
             critic.locator(".critic-advanced summary").click()
             page.locator("#configTemperature").fill("0")
             page.locator("#configRepairs").fill("2")
+            page.locator("#generationPreset").select_option("modular-verified")
+            playwright.expect(page.locator("#generationCustom")).to_be_hidden()
+            page.locator("#generationPreset").select_option("custom")
+            page.locator("#generationFunctions").select_option("static-helpers")
+            page.locator("#generationAssertions").select_option("runtime")
+            page.locator('[data-generation-key="include_headers"]').uncheck()
             page.locator("#saveAsConfigBtn").click()
             page.locator("#savedConfigName").fill("browser-config")
             page.locator("#confirmSaveConfig").click()
@@ -107,6 +113,11 @@ def test_unified_config_roundtrip_and_focused_results(tmp_path, monkeypatch):
             downloaded = json.loads(Path(event.value.path()).read_text())
             assert downloaded[0]["temperature"] == 0
             assert downloaded[0]["max_generation_iterations"] == 3
+            assert downloaded[0]["generation_policy"] == {
+                "preset": "custom", "functions": "static-helpers", "loops": "forbid",
+                "annotations": "none", "assertions": "runtime",
+                "include_headers": False, "include_verification_header": False,
+            }
             assert downloaded[0]["critic_options"]["cppcheck-misra"]["cppcheck_jobs"] == 2
             assert "browser-fixture-router-key" not in json.dumps(downloaded)
             # Reopen the workspace file; no changes or values should be lost.
@@ -137,6 +148,9 @@ def test_unified_config_roundtrip_and_focused_results(tmp_path, monkeypatch):
             page.locator("#loadSavedConfigBtn").click()
             playwright.expect(page.locator("#configTemperature")).to_have_value("0")
             playwright.expect(page.locator("#configRepairs")).to_have_value("2")
+            playwright.expect(page.locator("#generationPreset")).to_have_value("custom")
+            playwright.expect(page.locator("#generationAssertions")).to_have_value("runtime")
+            playwright.expect(page.locator('[data-generation-key="include_headers"]')).not_to_be_checked()
             playwright.expect(page.locator(".model-chip")).to_have_count(3)
             for id in ("configPrograms", "configTemperature", "configRepairs"):
                 assert page.locator(f"#{id}").bounding_box()["x"] == page.locator("#configPrograms").bounding_box()["x"]

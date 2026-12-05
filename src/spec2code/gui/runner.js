@@ -43,6 +43,36 @@ document.addEventListener("fullscreenchange", () => { el("expandLogBtn").textCon
 function identity() { el("configIdentity").textContent = `${saved?.name || "Unsaved configuration"}${dirty ? " · modified" : ""}`; }
 function syncJson() { if (!rawDirty) el("configJson").value = JSON.stringify(configs, null, 2); identity(); }
 function fieldNumber(id, fallback) { return el(id).value === "" ? fallback : Number(el(id).value); }
+const generationFields = [...document.querySelectorAll("[data-generation-key]")];
+const generationDefaults = Object.fromEntries(generationFields.map((field) => [
+  field.dataset.generationKey, field.type === "checkbox" ? field.defaultChecked : field.value,
+]));
+function renderGenerationPolicy(policy) {
+  const preset = policy ? policy.preset ?? "custom" : "";
+  el("generationPreset").value = preset;
+  el("generationCustom").hidden = preset !== "custom";
+  el("generationPolicyHint").hidden = !preset;
+  for (const field of generationFields) {
+    const key = field.dataset.generationKey;
+    const value = policy?.[key] ?? generationDefaults[key];
+    if (field.type === "checkbox") field.checked = value;
+    else field.value = value;
+  }
+}
+function changeGenerationPolicy() {
+  const cfg = configs[active];
+  const preset = el("generationPreset").value;
+  if (!preset) delete cfg.generation_policy;
+  else if (preset === "custom") {
+    cfg.generation_policy = { preset, ...Object.fromEntries(generationFields.map((field) => [
+      field.dataset.generationKey, field.type === "checkbox" ? field.checked : field.value,
+    ])) };
+  } else cfg.generation_policy = { preset };
+  renderGenerationPolicy(cfg.generation_policy);
+  changed();
+}
+el("generationPreset").onchange = changeGenerationPolicy;
+generationFields.forEach((field) => { field.onchange = changeGenerationPolicy; });
 function commit() {
   const cfg = configs[active];
   document.querySelectorAll("[data-config-key]").forEach((field) => {
@@ -66,6 +96,7 @@ function renderEditor() {
   document.querySelectorAll("[data-config-key]").forEach((field) => { field.value = cfg[field.dataset.configKey] ?? (field.dataset.configKey === "temperature" ? 0.7 : field.dataset.configKey === "n_programs_generated" ? 1 : ""); field.title = field.value; });
   el("configVerification").value = cfg.verification_header_path ?? cfg.critic_options?.["framac-wp"]?.verification_header_template_path ?? "";
   el("configRepairs").value = Math.max(1, Number(cfg.max_generation_iterations ?? 1)) - 1;
+  renderGenerationPolicy(cfg.generation_policy);
   el("configIncludeDirs").value = (cfg.include_dirs || []).join("\n");
   el("configHeadersManifest").value = JSON.stringify(cfg.headers_manifest || {}, null, 2);
   criticsUi.apply({ ...cfg, critics: cfg.critics ?? ["compile"] });

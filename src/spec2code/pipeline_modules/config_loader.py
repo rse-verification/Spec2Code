@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from spec2code.pipeline_modules.experiment_parameters import format_prompt
+from spec2code.core.generation_policy import prompt_instructions, resolve_policy, uses_acsl
 from spec2code.pipeline_modules.critics.critics_runner import build_critics_from_names
 from spec2code.workspace import WorkspacePaths, apply_project_defaults
 
@@ -380,7 +381,36 @@ def _validate_and_prepare_one(cfg: Dict[str, Any], base_dir: str, *, solvers: li
         "input_headers": prepared_inputs.input_headers,
         "input_types_header_filename": prepared_inputs.input_types_header_filename,
     }
-    filled_prompt = format_prompt(selected_prompt_template, prompt_inputs)
+    if "generation_policy" in cfg:
+        policy = resolve_policy(cfg["generation_policy"])
+        if policy["loops"] != "forbid" and "no-loops" in critics:
+            raise ValueError("The generation policy allows loops, but the no-loops critic is enabled.")
+        if uses_acsl(policy):
+            if "framac-wp" not in critics:
+                raise ValueError("Generated ACSL requires the framac-wp critic.")
+            inline_calls = framac_opts.get("inline-calls", framac_opts.get("inline_calls"))
+            if inline_calls is not None and str(inline_calls).strip():
+                raise ValueError("Generated ACSL requires Frama-C WP with inlining disabled.")
+            framac_opts.update(rte=True, smoke_tests=True)
+            critic_options["framac-wp"] = framac_opts
+        verification_prompt_input = ""
+        if policy["include_verification_header"]:
+            template = framac_opts.get("verification_header_template_path")
+            if not template:
+                raise ValueError("Including the verification header in the prompt requires a verification header.")
+            verification_prompt_input = "\n\nSupplied verification header (read-only reference):\n" + _read_text_file(template)
+        if not policy["include_headers"]:
+            prompt_inputs["input_headers"] = [
+                {**header, "content": "(omitted)"} for header in prepared_inputs.input_headers
+            ]
+        filled_prompt = format_prompt(
+            selected_prompt_template, prompt_inputs,
+            generation_instructions=prompt_instructions(policy),
+            verification_prompt_input=verification_prompt_input,
+        )
+        cfg = {**cfg, "generation_policy": policy}
+    else:
+        filled_prompt = format_prompt(selected_prompt_template, prompt_inputs)
 
     # Build critic instances now (plug & play)
     critics_instances = build_critics_from_names(

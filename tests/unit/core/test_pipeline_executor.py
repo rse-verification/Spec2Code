@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from spec2code.core import pipeline_executor
+from spec2code.core.generation_policy import resolve_policy
 from spec2code.pipeline_modules.config_loader import PreparedConfig
 from spec2code.pipeline_modules.critics import critics_framac_wp
 
@@ -24,6 +25,37 @@ class _FakeRuntime:
 @pytest.mark.unit
 def test_pipeline_executor_uses_package_prepared_config():
     assert pipeline_executor.PreparedConfig is PreparedConfig
+
+
+def test_policy_violation_is_saved_and_repaired_before_running_critics(tmp_path, monkeypatch):
+    cfg = _make_cfg(tmp_path)
+    policy = resolve_policy({"preset": "modular-verified"})
+    cfg.raw_config = {"generation_policy": policy}
+    cfg.max_generation_iterations = 2
+    runtime = _FakeRuntime(cfg.llms_used)
+    accepted = "/*@ assigns \\nothing; ensures \\result == 1; */ static int f(void) {return 1;}"
+    responses = iter([
+        "/*@ admit ensures 0; */ static int f(void) {return 1;}",
+        accepted,
+    ])
+    monkeypatch.setattr(pipeline_executor, "extract_llm_response_info", lambda response: {
+        "code": next(responses), "generated_header": "int entry(void);",
+    })
+    processed = []
+
+    def process(**kwargs):
+        processed.append(kwargs["generated_code"])
+        return {"critics_success": True, "verify_success": True, "critics_results": []}
+
+    monkeypatch.setattr(pipeline_executor, "process_llm_generated_code", process)
+    assert pipeline_executor.execute_pipeline_prepared(cfg, runtime=runtime)
+    assert processed == [accepted]
+    sample_dir = Path(cfg.output_folder) / cfg.llms_used[0] / "sample_000"
+    rejected = json.loads((sample_dir / "attempt_000/output.json").read_text())
+    repaired = json.loads((sample_dir / "output.json").read_text())
+    assert rejected["error_type"] == "generation_policy"
+    assert rejected["configuration"]["generation_policy"] == policy
+    assert rejected["error"] in repaired["filled_prompt"]
 
 
 def _make_cfg(tmp_path: Path, *, n_programs: int = 1, with_module_state: bool = False):
