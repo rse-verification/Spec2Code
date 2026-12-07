@@ -1,0 +1,81 @@
+# Exact model panel. Secrets and the vLLM URL come from environment variables.
+providers:
+  openai:
+    type: openai-compatible
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+  anthropic:
+    type: anthropic
+    api_key_env: ANTHROPIC_API_KEY
+  google:
+    type: openai-compatible
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    api_key_env: GEMINI_API_KEY
+  vllm:
+    type: openai-compatible
+    base_url_env: VLLM_BASE_URL
+    api_key_env: VLLM_API_KEY
+    api_key: not-required
+
+models:
+  astra:
+    provider: openai
+    model: gpt-6-astra
+    max_completion_tokens: 16384
+    protocol:
+      api: responses
+      timeout: 600
+      omit_temperature: true
+      parameters:
+        reasoning: {effort: medium}
+  fable:
+    provider: anthropic
+    model: claude-fable-5-2
+    max_tokens: 16384
+    protocol:
+      timeout: 600
+      omit_temperature: true
+      parameters:
+        thinking: {type: adaptive}
+        output_config: {effort: medium}
+  carbon:
+    provider: google
+    model: gemini-4-carbon
+    max_tokens: 16384
+    protocol:
+      api: chat
+      timeout: 600
+      omit_temperature: true
+      parameters:
+        reasoning_effort: medium
+  qwen:
+    provider: vllm
+    model: Qwen/Qwen3.5-0.8B
+    max_tokens: 16384
+    protocol:
+      api: chat
+      timeout: 600
+      parameters:
+        top_p: 0.95
+        extra_body: {top_k: -1, repetition_penalty: 1.0, chat_template_kwargs: {enable_thinking: false}}
+  llama:
+    provider: vllm
+    model: meta-llama/Llama-3.2-1B-Instruct
+    max_tokens: 16384
+    protocol:
+      api: chat
+      timeout: 600
+      parameters:
+        top_p: 0.95
+        extra_body: {top_k: -1, repetition_penalty: 1.0}
+  gpt-oss:
+    provider: vllm
+    model: openai/gpt-oss-120b
+    max_tokens: 16384
+    protocol:
+      api: chat
+      timeout: 600
+      parameters:
+        reasoning_effort: medium
+        top_p: 0.95
+        extra_body: {top_k: -1, repetition_penalty: 1.0}

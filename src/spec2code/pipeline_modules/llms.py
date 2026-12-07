@@ -250,8 +250,10 @@ class BedrockProvider:
 
 class OpenAICompatibleProvider:
     # Works for OpenAI itself and any endpoint implementing compatible chat APIs.
-    def __init__(self, *, base_url: str, api_key: str):
-        self._client = OpenAI(base_url=base_url, api_key=api_key)
+    def __init__(self, *, base_url: str, api_key: str, protocol: Optional[Dict[str, Any]] = None):
+        self._protocol = protocol or {}
+        transport = {"timeout": self._protocol["timeout"], "max_retries": 0} if protocol else {}
+        self._client = OpenAI(base_url=base_url, api_key=api_key, **transport)
         self._official_openai = urlparse(base_url).hostname == "api.openai.com"
 
     def generate(
@@ -265,27 +267,34 @@ class OpenAICompatibleProvider:
     ) -> _SimpleLLMResponse:
         started = time.perf_counter()
         official = getattr(self, "_official_openai", False)
+        protocol = getattr(self, "_protocol", {})
         reasoning = official and bool(re.match(r"^(?:o[134](?:-|$)|gpt-[56](?:[.-]|$))", model_id))
         # Codex and pro variants require Responses rather than Chat Completions.
         responses_only = official and ("codex" in model_id or bool(re.match(r"^(?:o\d|gpt-5).*?-pro(?:-|$)", model_id)))
+        if protocol:
+            responses_only = protocol.get("api") == "responses"
+        omit_temperature = protocol.get("omit_temperature", reasoning)
+        parameters = protocol.get("parameters", {})
         if responses_only:
             kwargs = {"model": model_id, "input": prompt}
             limit = max_completion_tokens if max_completion_tokens is not None else max_tokens
             if limit is not None:
                 kwargs["max_output_tokens"] = int(limit)
-            if not reasoning:
+            if not omit_temperature:
                 kwargs["temperature"] = float(temperature)
-            response = _request_with_optional_temperature(self._client.responses.create, kwargs)
+            kwargs.update(parameters)
+            response = self._client.responses.create(**kwargs) if protocol else _request_with_optional_temperature(self._client.responses.create, kwargs)
             return _SimpleLLMResponse(
                 _text=str(response.output_text or "").strip(),
-                _raw={"provider": "openai-compatible", "model": model_id, "response": response.model_dump()},
+                _raw={"provider": "openai-compatible", "model": model_id, "response": response.model_dump(),
+                      "request_parameters": {key: value for key, value in kwargs.items() if key != "input"}},
                 _duration_ms=(time.perf_counter() - started) * 1000.0,
             )
         kwargs: Dict[str, Any] = {
             "model": model_id,
             "messages": [{"role": "user", "content": prompt}],
         }
-        if not reasoning:
+        if not omit_temperature:
             kwargs["temperature"] = float(temperature)
         if max_completion_tokens is not None:
             kwargs["max_completion_tokens"] = int(max_completion_tokens)
@@ -294,12 +303,15 @@ class OpenAICompatibleProvider:
 
         # Compatible servers differ on token-limit names. Only retry explicit
         # unsupported-parameter errors, and only once per parameter.
+        kwargs.update(parameters)
         changed: set[str] = set()
-        for _ in range(3):
+        for _ in range(1 if protocol else 3):
             try:
                 resp = self._client.chat.completions.create(**kwargs)
                 break
             except Exception as exc:
+                if protocol:
+                    raise
                 if "temperature" in kwargs and _rejects_parameter(exc, "temperature"):
                     kwargs.pop("temperature")
                     continue
@@ -326,10 +338,12 @@ class OpenAICompatibleProvider:
 
 
 class AnthropicProvider:
-    def __init__(self, *, api_key: str):
+    def __init__(self, *, api_key: str, protocol: Optional[Dict[str, Any]] = None):
         from anthropic import Anthropic
 
-        self._client = Anthropic(api_key=api_key)
+        self._protocol = protocol or {}
+        transport = {"timeout": self._protocol["timeout"], "max_retries": 0} if protocol else {}
+        self._client = Anthropic(api_key=api_key, **transport)
 
     def generate(
         self,
@@ -341,12 +355,16 @@ class AnthropicProvider:
         max_completion_tokens: Optional[int] = None,
     ) -> _SimpleLLMResponse:
         started = time.perf_counter()
-        response = _request_with_optional_temperature(self._client.messages.create, {
+        protocol = getattr(self, "_protocol", {})
+        kwargs = {
             "model": model_id,
             "max_tokens": int(max_tokens or max_completion_tokens or 4096),
-            "temperature": float(temperature),
             "messages": [{"role": "user", "content": prompt}],
-        })
+            **protocol.get("parameters", {}),
+        }
+        if not protocol.get("omit_temperature"):
+            kwargs["temperature"] = float(temperature)
+        response = self._client.messages.create(**kwargs) if protocol else _request_with_optional_temperature(self._client.messages.create, kwargs)
         text = "".join(
             str(item.text)
             for item in response.content
@@ -354,7 +372,8 @@ class AnthropicProvider:
         )
         return _SimpleLLMResponse(
             _text=text.strip(),
-            _raw={"provider": "anthropic", "model": model_id, "response": response.model_dump()},
+            _raw={"provider": "anthropic", "model": model_id, "response": response.model_dump(),
+                  **({"request_parameters": {key: value for key, value in kwargs.items() if key != "messages"}} if protocol else {})},
             _duration_ms=(time.perf_counter() - started) * 1000.0,
         )
 
@@ -456,6 +475,13 @@ def available_provider_specs() -> tuple[Dict[str, Dict[str, Any]], Dict[str, Dic
 
 def _build_provider(provider_spec: Dict[str, Any]) -> Provider:
     provider_type = str(provider_spec.get("type", "")).strip()
+    protocol = {"protocol": provider_spec["protocol"]} if "protocol" in provider_spec else {}
+    if provider_type == "anthropic":
+        key_env = str(provider_spec.get("api_key_env", "ANTHROPIC_API_KEY"))
+        api_key = _env(key_env)
+        if not api_key:
+            raise RuntimeError(f"Missing environment variable: {key_env}")
+        return AnthropicProvider(api_key=api_key, **protocol)
     if provider_type == "bedrock":
         region = provider_spec.get("region") or _env(str(provider_spec.get("region_env", "AWS_REGION")))
         profile = provider_spec.get("profile")
@@ -475,11 +501,11 @@ def _build_provider(provider_spec: Dict[str, Any]) -> Provider:
         api_key = _env(str(api_key_env)) if api_key_env else None
         if not api_key:
             api_key = provider_spec.get("api_key")
-        if not api_key:
+        if not api_key and not protocol:
             api_key = _env("OPENAI_API_KEY")
         if not api_key:
             raise RuntimeError("openai-compatible provider requires api_key (or api_key_env/OPENAI_API_KEY).")
-        return OpenAICompatibleProvider(base_url=str(base_url), api_key=str(api_key))
+        return OpenAICompatibleProvider(base_url=str(base_url), api_key=str(api_key), **protocol)
 
     if provider_type == "ollama":
         base_url_env = provider_spec.get("base_url_env")
@@ -583,7 +609,7 @@ def build_model(name: str) -> Any:
         provider_spec = providers.get(provider_name)
         if not isinstance(provider_spec, dict):
             raise RuntimeError(f"Model '{name}' references unknown provider '{provider_name}'.")
-        provider = _build_provider(provider_spec)
+        provider = _build_provider({**provider_spec, "protocol": spec["protocol"]} if "protocol" in spec else provider_spec)
         model_id = str(spec.get("model") or spec.get("id") or "")
         if not model_id:
             raise RuntimeError(f"Model '{name}' must define 'model' (or 'id') in YAML config.")

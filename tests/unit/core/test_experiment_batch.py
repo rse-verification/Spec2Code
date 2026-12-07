@@ -1,0 +1,175 @@
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from openpyxl import load_workbook
+
+from spec2code.core import experiment_batch as batch
+from spec2code.core import experiment_models
+from spec2code.core.experiment_status import export_workbook, progress
+from tests.support.factories import build_config_dict, write_config, write_shutdown_case_study
+
+
+@pytest.fixture
+def cases(tmp_path):
+    paths = write_shutdown_case_study(tmp_path)
+    (paths["headers_dir"] / "cruise_control_contracts.h").write_text("/* fixture contracts */", encoding="utf-8")
+    harness = tmp_path / "harness.c"
+    harness.write_text("int main(void) { return 0; }", encoding="utf-8")
+    case_dir = tmp_path / "case-configs"
+    case_dir.mkdir()
+    cfg = build_config_dict(paths)
+    cfg.update(critics=list(batch.CRITICS), critic_options={"compile": {"test_harness_path": str(harness)}})
+    for case in batch.CASES:
+        write_config(case_dir / f"{case}.json", [cfg])
+    return case_dir, harness
+
+
+def _prepare(root, cases, mode):
+    batch.prepare(
+        root, cases, batch.REPO_ROOT / "config/experiment_providers.yaml",
+        mode=mode, revision="fixture-revision",
+    )
+    return json.loads((root / "state.json").read_text(encoding="utf-8"))
+
+
+def test_offline_matrix_and_workbook(tmp_path, cases):
+    root = tmp_path / "cohort"
+    state = _prepare(root, cases[0], "cohort")
+    overview, pairs, rows = progress(state)
+    assert overview["queued"] == len(rows) == 240
+    assert overview["elapsed_s"] == 0
+    assert len(pairs) == 24 and {pair["scheduled"] for pair in pairs} == {10}
+    assert {row["case"] for row in rows} == set(batch.CASES)
+    config, = json.loads((root / rows[0]["config"]).read_text(encoding="utf-8"))
+    assert config["max_generation_iterations"] == 4
+    assert config["n_programs_generated"] == 1
+    assert config["temperature"] == 0.7
+    assert config["critic_options"]["framac-wp"]["wp_timeout"] == 10
+    assert config["critic_options"]["framac-wp"]["cache"] == "none"
+    assert "240 trajectories" in (root / "status.html").read_text(encoding="utf-8")
+    workbook = load_workbook(export_workbook(root))
+    assert workbook.sheetnames == ["Overview", "Model x case", "Trajectories"]
+    assert workbook["Trajectories"].max_row == 241
+    assert workbook["Trajectories"]["M2"].hyperlink
+    workbook.close()
+    with pytest.raises(FileExistsError):
+        _prepare(root, cases[0], "cohort")
+
+
+def test_drift_blocks_execution(tmp_path, cases):
+    root = tmp_path / "pilot"
+    _prepare(root, cases[0], "pilot")
+    batch.verify_frozen(root)
+    cases[1].write_text("changed", encoding="utf-8")
+    with pytest.raises(ValueError, match="harness.c"):
+        batch.verify_frozen(root)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="VDI worker uses POSIX locking")
+def test_resume_never_reissues_an_interrupted_model_request(tmp_path, cases, monkeypatch):
+    root = tmp_path / "pilot"
+    prepared = _prepare(root, cases[0], "pilot")
+    assert len(prepared["trajectories"]) == 6
+    first, = json.loads((root / prepared["trajectories"][0]["config"]).read_text(encoding="utf-8"))
+    assert first["max_generation_iterations"] == 1
+    calls = []
+
+    def fake_run(root: Path, item, state, lock_fd):
+        calls.append(item["model"])
+        assert batch._apply_log(item, "[14:00:00]   [program 1/1] attempt 1/1 | prompt -> astra")
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+        assert batch._apply_log(item, "[critics] 2/6 start: test-execution")
+        evidence = root / item["evidence"]
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text(json.dumps({
+            "critics_success": True, "generation_stop_reason": "all_critics_passed",
+            "generation_attempts": [{
+                "critics_success": True, "llm_invocation_elapsed_s": 2.0,
+                "critics_results": [{"elapsed_time_s": 0.5}],
+            }],
+        }), encoding="utf-8")
+        assert batch._final_result(root, item)
+
+    monkeypatch.setattr(batch, "_run_trajectory", fake_run)
+    with pytest.raises(KeyboardInterrupt):
+        batch.run(root, audit={})
+    batch.run(root, audit={})
+    batch.run(root, audit={})
+    overview, pairs, rows = progress(json.loads((root / "state.json").read_text(encoding="utf-8")))
+    assert calls == list(batch.MODELS)
+    assert overview["interrupted"] == 1 and overview["accepted"] == 5
+    assert overview["finished"] == overview["initial_requests_started"] == 6
+    assert rows[0]["status"] == "interrupted"
+    assert pairs[1]["model_s_recorded"] == 2.0
+
+
+@pytest.mark.skipif(os.name != "posix", reason="VDI worker uses POSIX locking")
+def test_worker_streams_subprocess_evidence_to_the_status_files(tmp_path, cases, monkeypatch):
+    root = tmp_path / "pilot"
+    state = _prepare(root, cases[0], "pilot")
+    item = state["trajectories"][0]
+    item.update(status="running", started=state["updated"])
+    process = subprocess.Popen
+
+    def fake_pipeline(cmd, **kwargs):
+        assert cmd[1:4] == ["-m", "spec2code.cli.run_pipeline", "--no-open-report"]
+        assert kwargs["env"]["SPEC2CODE_LLM_CONFIG"] == str(root / "frozen/providers.yaml")
+        script = (
+            "import json, sys\n"
+            "from pathlib import Path\n"
+            "print('[12:00:00] [program 1/1] attempt 1/1 | prompt -> astra')\n"
+            "print('[critics] 1/6 start: compile')\n"
+            "path = Path(sys.argv[1])\n"
+            "path.parent.mkdir(parents=True)\n"
+            "path.write_text(json.dumps({'generation_attempts': [{'critics_success': False}],"
+            "'generation_stop_reason': 'max_generation_iterations_reached'}))\n"
+        )
+        return process([sys.executable, "-c", script, str(root / item["evidence"])], **kwargs)
+
+    monkeypatch.setattr(batch.subprocess, "Popen", fake_pipeline)
+    with (root / ".worker.lock").open("a") as lock:
+        batch._run_trajectory(root, item, state, lock.fileno())
+    assert item["status"] == "exhausted"
+    assert item["initial_accepted"] is False
+    assert "start: compile" in (root / item["log"]).read_text(encoding="utf-8")
+    assert "compile" in (root / "progress.csv").read_text(encoding="utf-8")
+
+
+def test_catalog_readiness_reports_missing_tools_and_model_ids(monkeypatch):
+    registry = (batch.REPO_ROOT / "config/experiment_providers.yaml").read_text(encoding="utf-8")
+    def which(program):
+        return None if program in {"yices", "cppcheck"} else program
+
+    def tool(args, **kwargs):
+        output = "Z3 CVC5 Alt-Ergo" if "list-provers" in args else "test version"
+        return subprocess.CompletedProcess(args, 0, stdout=output, stderr="")
+
+    calls = []
+
+    def catalog(provider):
+        calls.append(provider["api_key_env"])
+        if provider["api_key_env"] == "ANTHROPIC_API_KEY":
+            raise RuntimeError("Missing environment variable ANTHROPIC_API_KEY.")
+        return {"gpt-6-astra", "gemini-4-carbon", batch.MODELS["qwen"], batch.MODELS["llama"]}
+
+    monkeypatch.setattr(experiment_models.shutil, "which", which)
+    monkeypatch.setattr(experiment_models.subprocess, "run", tool)
+    monkeypatch.setattr(experiment_models, "_catalog", catalog)
+    versions, errors = experiment_models.check_readiness(registry, batch.MODELS, batch.SOLVERS)
+    assert versions["gcc"] == "test version"
+    assert calls.count("VLLM_API_KEY") == 1
+    assert any("Why3 does not list yices" in error for error in errors)
+    assert any("VerNFR plug-in" in error for error in errors)
+    assert any("ANTHROPIC_API_KEY" in error for error in errors)
+    assert any("openai/gpt-oss-120b" in error for error in errors)
+
+
+def test_registry_rejects_replaced_checkpoint():
+    registry = (batch.REPO_ROOT / "config/experiment_providers.yaml").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="qwen: unexpected model"):
+        experiment_models.validate_registry(registry.replace(batch.MODELS["qwen"], "substitute"), batch.MODELS)

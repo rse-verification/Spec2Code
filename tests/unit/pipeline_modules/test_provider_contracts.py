@@ -286,6 +286,48 @@ def test_temperature_retry_preserves_other_parameters():
     assert original["temperature"] == 0
 
 
+def test_experiment_openai_responses_uses_fixed_budget_and_no_transport_retries(monkeypatch):
+    constructor, requests = [], []
+    def create(**kwargs):
+        requests.append(kwargs)
+        return SimpleNamespace(output_text="program", model_dump=lambda: {"status": "completed"})
+    def sdk(**kwargs):
+        constructor.append(kwargs)
+        return SimpleNamespace(responses=SimpleNamespace(create=create))
+
+    monkeypatch.setattr(llms, "OpenAI", sdk)
+    provider = llms.OpenAICompatibleProvider(
+        base_url="https://api.openai.com/v1", api_key="fixture",
+        protocol={"timeout": 600, "api": "responses", "omit_temperature": True,
+                  "parameters": {"reasoning": {"effort": "medium"}}},
+    )
+    result = provider.generate(model_id="gpt-6-astra", prompt="Generate C", temperature=0.7, max_completion_tokens=16384)
+    assert constructor[0]["timeout"] == 600
+    assert constructor[0]["max_retries"] == 0
+    assert requests == [{"model": "gpt-6-astra", "input": "Generate C", "max_output_tokens": 16384, "reasoning": {"effort": "medium"}}]
+    assert "input" not in result.json()["request_parameters"]
+
+
+def test_experiment_chat_does_not_repeat_an_unsupported_request(monkeypatch):
+    class Unsupported(Exception):
+        status_code = 400
+
+    requests = []
+    def create(**kwargs):
+        requests.append(kwargs)
+        raise Unsupported("temperature is unsupported")
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    monkeypatch.setattr(llms, "OpenAI", lambda **kwargs: client)
+    provider = llms.OpenAICompatibleProvider(
+        base_url="http://local.test/v1", api_key="fixture",
+        protocol={"timeout": 600, "api": "chat", "parameters": {"top_p": 0.95}},
+    )
+    with pytest.raises(Unsupported):
+        provider.generate(model_id="deployment", prompt="code", temperature=0.7, max_tokens=16384)
+    assert len(requests) == 1
+    assert requests[0]["top_p"] == 0.95 and requests[0]["max_tokens"] == 16384
+
+
 def test_chat_rejecting_both_token_parameter_names_is_not_retried_forever(monkeypatch):
     class Unsupported(Exception):
         status_code = 400
