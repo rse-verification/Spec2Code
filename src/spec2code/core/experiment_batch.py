@@ -14,6 +14,7 @@ from pathlib import Path
 from spec2code.core.experiment_status import TERMINAL, atomic_json, atomic_text, publish
 from spec2code.core.pipeline_executor import _llm_output_dir_name
 from spec2code.pipeline_modules.config_loader import load_and_prepare_configs
+from spec2code.pipeline_modules.critics.critics_vernfr import BUNDLED_VERNFR_SCRIPTS
 
 
 CASES = ("cruise-control", "sgmm", "sfld", "brak")
@@ -78,6 +79,10 @@ def _case_config(source: Path, case: str, root: Path) -> dict:
     misra = cfg["critic_options"]["cppcheck-misra"]
     misra.setdefault("misra_rules_path", str(REPO_ROOT / "src/spec2code/pipeline_modules/critics/misra_rules_2012.txt"))
     misra["cppcheck_platform"] = "unix64"
+    for kind, script in BUNDLED_VERNFR_SCRIPTS.items():
+        cfg["critic_options"][f"vernfr-{kind}"] = {
+            "script_path": str(script), "interface_path": loaded.interface_path, "timeout": 180,
+        }
     return cfg
 
 
@@ -152,7 +157,7 @@ def prepare(root: Path, cases_dir: Path, providers: Path, *, mode: str, revision
     code = [
         path for path in _files_under(REPO_ROOT / "src/spec2code") if path.name != "last-run.html"
     ] + _files_under(REPO_ROOT / "tools/nfrcheck/scripts")
-    code.append(REPO_ROOT / "prompts/zero-shot.txt")
+    code.extend((REPO_ROOT / "prompts/zero-shot.txt", REPO_ROOT / "spec2code.opam"))
     hashes = {str(path): _sha(path) for path in sorted(source_assets | set(frozen) | set(code))}
     atomic_json(root / "manifest.json", {
         "schema": 1, "mode": mode, "revision": revision, "cases": list(cases), "models": MODELS,

@@ -130,6 +130,45 @@ def test_vernfr_run_success_path(tmp_path, monkeypatch):
     assert result["findings"] == []
 
 
+@pytest.mark.parametrize("kind", ["control-flow", "data-flow"])
+def test_bundled_scripts_get_only_the_new_upstream_arguments(tmp_path, monkeypatch, kind):
+    source = _write_file(tmp_path / "module.c")
+    script = critics_vernfr.BUNDLED_VERNFR_SCRIPTS[kind]
+    commands = []
+
+    def run(command, timeout):
+        commands.append(command)
+        return "all checks passed", "", True, 0
+
+    monkeypatch.setattr(critics_vernfr, "run_command", run)
+    critic = critics_vernfr.VernfrCritic(default_script_path=str(script))
+    result = critic.run({"c_file_path": str(source), "context": {"main": "legacy_entry"}})
+    assert result["success"]
+    assert f"{kind}-check.sh" in commands[0]
+    assert "--modname module" in commands[0]
+    assert "--main" not in commands[0]
+
+
+def test_upstream_warnings_remain_visible_without_failing_the_critic(tmp_path, monkeypatch):
+    source = _write_file(tmp_path / "module.c")
+    script = _write_file(tmp_path / "runner.sh")
+    raw = "Checking rule CFR1\n[nfr] module.c:3: Warning: Invalid assertion in a call.\n"
+    monkeypatch.setattr(critics_vernfr, "run_command", lambda *args: (raw, "", True, 0))
+    result = critics_vernfr.VernfrCritic(default_script_path=str(script)).run({"c_file_path": str(source)})
+    assert result["success"]
+    assert result["findings"][0]["severity"] == "warning"
+    assert result["findings"][0]["rule"] == "CFR1"
+    assert result["findings"][0]["location"] == {"file": "module.c", "line": 3}
+
+
+def test_upstream_script_argument_error_is_operational(tmp_path, monkeypatch):
+    source = _write_file(tmp_path / "module.c")
+    script = _write_file(tmp_path / "runner.sh")
+    monkeypatch.setattr(critics_vernfr, "run_command", lambda *args: ("Unknown option: --bad", "", True, 1))
+    result = critics_vernfr.VernfrCritic(default_script_path=str(script)).run({"c_file_path": str(source)})
+    assert result["outcome"] == "tool_error"
+
+
 @pytest.mark.unit
 @pytest.mark.critics
 def test_vernfr_run_builds_command_with_context_and_extra_args(tmp_path, monkeypatch):

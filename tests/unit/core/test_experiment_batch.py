@@ -50,6 +50,12 @@ def test_offline_matrix_and_workbook(tmp_path, cases):
     assert config["temperature"] == 0.7
     assert config["critic_options"]["framac-wp"]["wp_timeout"] == 10
     assert config["critic_options"]["framac-wp"]["cache"] == "none"
+    for kind in ("control-flow", "data-flow"):
+        options = config["critic_options"][f"vernfr-{kind}"]
+        assert options == {
+            "script_path": str(batch.BUNDLED_VERNFR_SCRIPTS[kind]),
+            "interface_path": config["interface_path"], "timeout": 180,
+        }
     assert "240 trajectories" in (root / "status.html").read_text(encoding="utf-8")
     workbook = load_workbook(export_workbook(root))
     assert workbook.sheetnames == ["Overview", "Model x case", "Trajectories"]

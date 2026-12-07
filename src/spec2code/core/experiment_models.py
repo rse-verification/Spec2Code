@@ -95,6 +95,12 @@ def check_readiness(text: str, expected: dict, solvers: tuple) -> tuple[dict, li
             ).stdout
             if "vernfr" not in plugins.lower():
                 errors.append("Frama-C does not list the VerNFR plug-in.")
+            else:
+                options = subprocess.run(
+                    ["frama-c", "-nfr-h"], capture_output=True, text=True, timeout=15, check=True,
+                ).stdout
+                if "-nfr-no-acsl" not in options:
+                    errors.append("The installed VerNFR plugin is older than the Spec2Code OPAM pin; reinstall the pinned dependencies.")
         except (OSError, subprocess.SubprocessError):
             errors.append("Could not inspect Frama-C plug-ins.")
     if "cppcheck" in versions:

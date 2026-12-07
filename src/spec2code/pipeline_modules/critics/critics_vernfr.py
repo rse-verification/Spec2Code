@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from spec2code.pipeline_modules.subprocess_creator import run_command
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
 from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
+
+
+BUNDLED_VERNFR_SCRIPTS = {
+    name: Path(__file__).resolve().parents[4] / "tools/nfrcheck/scripts" / f"{name}-check.sh"
+    for name in ("control-flow", "data-flow")
+}
 
 
 class VernfrCritic:
@@ -84,14 +92,15 @@ class VernfrCritic:
             folder,
             "--modname",
             modname,
-            "--main",
-            main,
         ]
+        if Path(script_path).resolve() not in BUNDLED_VERNFR_SCRIPTS.values():
+            # Project-local adapters may still require the legacy argument.
+            cmd_parts += ["--main", main]
 
         extra_args = list(ctx.get("extra_args", [])) + list(inp.get("extra_args", []))
         cmd_parts += [str(a) for a in extra_args]
 
-        cmd = " ".join(_quote_if_needed(p) for p in cmd_parts)
+        cmd = shlex.join(cmd_parts)
 
         try:
             # If you can, update run_command to return (stdout, stderr, completed, exit_code)
@@ -130,7 +139,7 @@ class VernfrCritic:
             interface_crash = bool(re.search(r"ispec[_\w.]*parser|Parser_lib|MenhirBasics|SpecError", raw, re.I))
             message = (
                 "VerNFR could not parse the interface specification. Check the .is syntax (entry declarations must be comma-separated)."
-                if interface_crash else "VerNFR/Frama-C crashed; this is a tool failure, not a generated-code rule violation."
+                if interface_crash else "VerNFR/Frama-C could not complete the check; inspect the tool output."
             )
             result = _fail(self.name, message, interface_path or c_file_path, {
                 "command": cmd, "exit_code": exit_code, "interface_path": interface_path or staged_interface,
@@ -210,7 +219,7 @@ class VernfrCritic:
                 "process_user_s": timing.get("user"),
                 "process_sys_s": timing.get("sys"),
             },
-            "findings": [],
+            "findings": _extract_warnings(self.name, raw, c_file_path),
             "raw_output": raw.strip(),
         }
 
@@ -238,10 +247,6 @@ def _infer_main_from_interface_text(interface_text: str) -> Optional[str]:
     if m_fn:
         return m_fn.group(1)
     return None
-
-
-def _quote_if_needed(s: str) -> str:
-    return f"'{s}'" if any(ch.isspace() for ch in s) else s
 
 
 def _join_output(stdout_str: Optional[str], stderr_str: Optional[str]) -> str:
@@ -272,7 +277,16 @@ def _fail(tool: str, msg: str, c_file_path: str, metrics: Dict[str, Any], raw_ou
 
 
 def _tool_error(raw: str) -> bool:
-    return bool(re.search(r"fatal error|traceback|exception|internal error|command not found|unexpected error|full backtrace|MenhirBasics\.Error|please report as ['\"]crash", raw, re.I))
+    return any(
+        re.search(
+            r"fatal error|traceback|exception|internal error|command not found|unexpected error|"
+            r"full backtrace|MenhirBasics\.Error|please report as ['\"]crash|"
+            r"^unknown option:|^error: (?:file not found|missing required parameters)|"
+            r"plug-in nfr aborted: invalid user input",
+            line.strip(), re.I,
+        )
+        for line in raw.splitlines() if not _is_warning(line)
+    )
 
 
 def _has_error(raw: str) -> bool:
@@ -314,9 +328,34 @@ def _extract_findings(tool: str, raw: str, c_file_path: str) -> List[Finding]:
     return findings
 
 
+def _is_warning(line: str) -> bool:
+    return bool(re.match(r"^\s*(?:\[[^\]]+\]\s*)?(?:.*?:\d+(?:-\d+)?:\s*)?warning:", line, re.I))
+
+
+def _extract_warnings(tool: str, raw: str, c_file_path: str) -> List[Finding]:
+    findings: List[Finding] = []
+    rule = None
+    for line in raw.splitlines():
+        match = re.match(r"\s*Checking rule\s+([\w-]+)", line)
+        if match:
+            rule = match.group(1)
+        elif _is_warning(line):
+            location = {"file": c_file_path}
+            match = re.search(r"\(at (.+):(\d+)(?:-\d+)?\)\s*$", line)
+            if not match:
+                match = re.match(r"\s*\[[^\]]+\]\s+(.+):(\d+)(?:-\d+)?:\s+warning:", line, re.I)
+            if match:
+                location = {"file": match.group(1), "line": int(match.group(2))}
+            findings.append({
+                "tool": tool, "severity": "warning", "message": line.strip(),
+                "location": location, "rule": rule,
+            })
+    return findings
+
+
 def _looks_like_error(line: str) -> bool:
     s = line.strip().lower()
-    if not s:
+    if not s or _is_warning(line) or s.startswith("[kernel] parsing "):
         return False
     return (
         "error:" in s

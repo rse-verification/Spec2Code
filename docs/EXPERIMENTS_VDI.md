@@ -54,7 +54,12 @@ frama-c -plugins
 ```
 
 Confirm that the prover list includes Alt-Ergo, CVC5, Yices and Z3 and that
-Frama-C lists VerNFR. The later `check` command also checks these, the MISRA
+Frama-C lists VerNFR. Spec2Code pins the plug-in and bundles the control-flow
+and data-flow scripts from the same
+[VerNFR revision](https://github.com/rse-verification/VerNFR/tree/3dc0f48a6d672d5eb1fe18cc6b1d7b49af3aa22e/scripts).
+If the VDI already has an older VerNFR install, rerun the `opam install`
+command above after updating Spec2Code, or rebuild the container image.
+The later `check` command also checks these, the MISRA
 addon, and provider catalogs. If using the repository container instead,
 start from `docker compose build`; provision any missing solver (including
 Yices) in the image and run the same checks inside it. Mount the input tree
@@ -111,7 +116,9 @@ export REVISION="$(git rev-parse HEAD)"
 rows and the pilot six. The manifest hashes effective configs, model settings,
 rendered prompts, and referenced input files. The worker refuses to start if a
 hashed file changed. Inputs are hashed where mounted; retain that read-only
-input snapshot with the run. `check` calls catalogs only. It also checks
+input snapshot with the run. Both experiment modes use the bundled VerNFR
+scripts for every case, even if a source case config points to a local wrapper.
+Prepare a fresh run directory after upgrading VerNFR. `check` calls catalogs only. It also checks
 installed tools, but does not execute the references or check prompt lengths.
 
 Before pressing ahead with the cohort, run the four reference implementations

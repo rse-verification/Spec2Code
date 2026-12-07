@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 
-./data-flow-check.sh --folder ../case_studies/simple --modname simple --main simp_10ms
-./control-flow-check.sh --folder ../case_studies/simple --modname simple --main simp_10ms
+set -e
+cd "$(dirname "$0")"
 
-./data-flow-check.sh --folder ../case_studies/simple_f --modname simple --main simp_10ms
-./control-flow-check.sh --folder ../case_studies/simple_f --modname simple --main simp_10ms
+bash data-flow-check.sh --folder ../case_studies/simple --modname simple
+bash control-flow-check.sh --folder ../case_studies/simple --modname simple
+
+bash data-flow-check.sh --folder ../case_studies/simple_f --modname simple
+bash control-flow-check.sh --folder ../case_studies/simple_f --modname simple
