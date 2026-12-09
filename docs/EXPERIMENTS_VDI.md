@@ -160,6 +160,24 @@ run directory:
 The launcher records that reviewed metadata; it cannot certify entries
 against the GPU host or infer reference acceptance from the presence of a file.
 
+### Run models one at a time
+
+Use the same prepared run directory and add `--model` to `check` and `run`.
+Only that model's provider is contacted; the remaining trajectories stay
+queued and the workbook still covers the full panel. For example:
+
+```sh
+.venv/bin/python -m spec2code.cli.experiment check "$EXP_DIR/pilot-01" --model astra
+.venv/bin/python -m spec2code.cli.experiment run "$EXP_DIR/pilot-01" \
+  --model astra --approve-inference
+```
+
+The other aliases are `fable`, `carbon`, `qwen`, `llama`, and `gpt-oss`. For a
+cohort slice, also pass `--readiness`; the shared reference review must be the
+same, and the readiness record only needs the deployment revision and review
+applicable to the selected model. A cohort slice has 40 initial trajectories
+and up to 120 repairs. Sequential slices are part of the same cohort.
+
 ## 4. Launch and resume independently of the desktop
 
 Run the command below under the VDI's persistent service or job mechanism.

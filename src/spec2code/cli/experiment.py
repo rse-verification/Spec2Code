@@ -19,12 +19,16 @@ def main(argv=None):
     preparation.add_argument("--providers", type=Path, default=REPO_ROOT / "config/experiment_providers.yaml")
     preparation.add_argument("--mode", choices=("pilot", "cohort"), required=True)
     preparation.add_argument("--revision", required=True, help="Pinned Spec2Code Git commit or image ID.")
-    for name in ("check", "status", "workbook"):
+    for name in ("status", "workbook"):
         commands.add_parser(name).add_argument("root", type=Path)
+    check = commands.add_parser("check", help="Check tools and the requested model catalogs without inference.")
+    check.add_argument("root", type=Path)
     execute = commands.add_parser("run", help="Start or resume queued trajectories.")
     execute.add_argument("root", type=Path)
     execute.add_argument("--approve-inference", action="store_true", required=True)
     execute.add_argument("--readiness", type=Path, help="Reviewed cohort readiness record: see VDI guide.")
+    for command in (check, execute):
+        command.add_argument("--model", choices=MODELS, help="Only check or run this model; default: all six.")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     try:
@@ -39,8 +43,9 @@ def main(argv=None):
         else:
             verify_frozen(root)
             text = (root / "frozen/providers.yaml").read_text(encoding="utf-8")
-            versions, errors = check_readiness(text, MODELS, SOLVERS)
-            print(json.dumps({"versions": versions, "blockers": errors}, indent=2))
+            models = [args.model] if args.model else list(MODELS)
+            versions, errors = check_readiness(text, MODELS, SOLVERS, model=args.model)
+            print(json.dumps({"models": models, "versions": versions, "blockers": errors}, indent=2))
             if errors:
                 return 1
             if args.command == "run":
@@ -53,8 +58,19 @@ def main(argv=None):
                     for field in ("pilot_run", "reference_evidence", "context_evidence", "deployment_revisions"):
                         if not readiness.get(field):
                             raise ValueError(f"Missing readiness field: {field}.")
-                    audit["readiness.json"] = readiness
-                run(root, audit=audit)
+                    revisions = readiness["deployment_revisions"]
+                    if not isinstance(revisions, dict):
+                        raise ValueError("deployment_revisions must map model aliases to reviewed IDs.")
+                    audit["reference-evidence.json"] = {"reference_evidence": readiness["reference_evidence"]}
+                    for alias in models:
+                        if not revisions.get(alias):
+                            raise ValueError(f"Missing deployment revision for model: {alias}.")
+                        audit[f"readiness-{alias}.json"] = {
+                            "pilot_run": readiness["pilot_run"],
+                            "context_evidence": readiness["context_evidence"],
+                            "deployment_revision": revisions[alias],
+                        }
+                run(root, audit=audit, model=args.model)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"Experiment: {exc}", file=sys.stderr)
         return 1

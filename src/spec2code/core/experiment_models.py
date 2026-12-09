@@ -61,7 +61,7 @@ def _catalog(provider: dict) -> set[str]:
     return {entry["id"].removeprefix("models/") for entry in data}
 
 
-def check_readiness(text: str, expected: dict, solvers: tuple) -> tuple[dict, list[str]]:
+def check_readiness(text: str, expected: dict, solvers: tuple, *, model: str | None = None) -> tuple[dict, list[str]]:
     registry = validate_registry(text, expected)
     versions = {"python": sys.version.split()[0]}
     errors = []
@@ -109,7 +109,8 @@ def check_readiness(text: str, expected: dict, solvers: tuple) -> tuple[dict, li
         if not CppcheckMisraCritic("")._find_misra_script():
             errors.append("Cppcheck's MISRA addon was not found.")
     catalogs = {}
-    for alias, model_id in expected.items():
+    selected = expected if model is None else {model: expected[model]}
+    for alias, model_id in selected.items():
         provider_name = registry["models"][alias]["provider"]
         if provider_name not in catalogs:
             try:

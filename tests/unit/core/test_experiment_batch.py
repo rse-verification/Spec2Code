@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from openpyxl import load_workbook
 
+from spec2code.cli import experiment
 from spec2code.core import experiment_batch as batch
 from spec2code.core import experiment_models
 from spec2code.core.experiment_status import export_workbook, progress
@@ -103,7 +104,14 @@ def test_resume_never_reissues_an_interrupted_model_request(tmp_path, cases, mon
 
     monkeypatch.setattr(batch, "_run_trajectory", fake_run)
     with pytest.raises(KeyboardInterrupt):
-        batch.run(root, audit={})
+        batch.run(root, audit={}, model="astra")
+    batch.run(root, audit={}, model="astra")
+    batch.run(root, audit={}, model="fable")
+    partial = json.loads((root / "state.json").read_text(encoding="utf-8"))
+    assert calls == ["astra", "fable"]
+    assert [session["model"] for session in partial["sessions"]] == ["astra", "fable"]
+    assert "finished_at" not in partial
+    assert progress(partial)[0]["queued"] == 4
     batch.run(root, audit={})
     batch.run(root, audit={})
     overview, pairs, rows = progress(json.loads((root / "state.json").read_text(encoding="utf-8")))
@@ -173,9 +181,46 @@ def test_catalog_readiness_reports_missing_tools_and_model_ids(monkeypatch):
     assert any("VerNFR plug-in" in error for error in errors)
     assert any("ANTHROPIC_API_KEY" in error for error in errors)
     assert any("openai/gpt-oss-120b" in error for error in errors)
+    calls.clear()
+    _, errors = experiment_models.check_readiness(registry, batch.MODELS, batch.SOLVERS, model="astra")
+    assert calls == ["OPENAI_API_KEY"]
+    assert not any("ANTHROPIC_API_KEY" in error or "openai/gpt-oss-120b" in error for error in errors)
 
 
 def test_registry_rejects_replaced_checkpoint():
     registry = (batch.REPO_ROOT / "config/experiment_providers.yaml").read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="qwen: unexpected model"):
         experiment_models.validate_registry(registry.replace(batch.MODELS["qwen"], "substitute"), batch.MODELS)
+
+
+def test_cohort_cli_accepts_readiness_for_only_the_selected_model(tmp_path, monkeypatch):
+    root = tmp_path / "cohort"
+    (root / "frozen").mkdir(parents=True)
+    (root / "frozen/providers.yaml").write_text("fixture", encoding="utf-8")
+    (root / "manifest.json").write_text('{"mode": "cohort"}', encoding="utf-8")
+    readiness = tmp_path / "readiness.json"
+    readiness.write_text(json.dumps({
+        "pilot_run": "astra-pilot", "reference_evidence": "reference logs",
+        "context_evidence": "astra context review", "deployment_revisions": {"astra": "astra revision"},
+    }), encoding="utf-8")
+    calls = []
+
+    def check(text, models, solvers, *, model):
+        assert model == "astra"
+        return {"frama-c": "33"}, []
+
+    def run(root, *, audit, model):
+        calls.append((root, audit, model))
+
+    monkeypatch.setattr(experiment, "verify_frozen", lambda root: None)
+    monkeypatch.setattr(experiment, "check_readiness", check)
+    monkeypatch.setattr(experiment, "run", run)
+    assert experiment.main(["run", str(root), "--model", "astra", "--approve-inference", "--readiness", str(readiness)]) == 0
+    assert calls == [(root, {
+        "tool-versions.json": {"frama-c": "33"},
+        "reference-evidence.json": {"reference_evidence": "reference logs"},
+        "readiness-astra.json": {
+            "pilot_run": "astra-pilot", "context_evidence": "astra context review",
+            "deployment_revision": "astra revision",
+        },
+    }, "astra")]

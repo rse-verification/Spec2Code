@@ -305,7 +305,7 @@ def _run_trajectory(root: Path, item: dict, state: dict, lock_fd: int) -> None:
         item.update(status="blocked", phase="", stop_reason=f"pipeline_exit_{returncode}; inspect execution log")
 
 
-def run(root: Path, *, audit: dict) -> None:
+def run(root: Path, *, audit: dict, model: str | None = None) -> None:
     if os.name != "posix":
         raise RuntimeError("Run the worker on Linux (or inside WSL2).")
     import fcntl
@@ -329,13 +329,18 @@ def run(root: Path, *, audit: dict) -> None:
             state.setdefault("finished_at", time.time())
             _save(root, state)
             return
-        session = {"started": time.time()}
+        queued = [
+            item for item in state["trajectories"]
+            if item["status"] == "queued" and (model is None or item["model"] == model)
+        ]
+        if not queued:
+            _save(root, state)
+            return
+        session = {"started": time.time(), "model": model}
         state["sessions"].append(session)
         _save(root, state)
         try:
-            for item in state["trajectories"]:
-                if item["status"] != "queued":
-                    continue
+            for item in queued:
                 item.update(status="running", phase="Starting pipeline", started=time.time())
                 _save(root, state)
                 _run_trajectory(root, item, state, lock.fileno())
