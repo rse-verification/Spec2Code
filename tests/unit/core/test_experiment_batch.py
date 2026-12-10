@@ -101,6 +101,38 @@ def test_trajectory_links_to_its_saved_spec2code_report(tmp_path, cases):
     workbook.close()
 
 
+def test_pilot_iterations_show_changes_between_recorded_attempts(tmp_path, cases):
+    root = tmp_path / "pilot"
+    state = _prepare(root, cases[0], "pilot")
+    item = state["trajectories"][0]
+    item.update(status="exhausted", attempts=1)
+    sample_dir = (root / item["evidence"]).parent
+    for index, (outcome, value) in enumerate((("failed_verification", 0), ("passed", 1))):
+        record = sample_dir / f"attempt_{index:03d}/output.json"
+        record.parent.mkdir(parents=True)
+        record.write_text(json.dumps({
+            "code": f"int f(void) {{ return {value} < 1; }}\n",
+            "generated_header": "int f(void);",
+            "critics_outcome": outcome,
+            "critics_results": [{"tool": "cppcheck-misra", "outcome": outcome}],
+            "total_elapsed_time_attempt": 2 + index,
+        }), encoding="utf-8")
+        if index == 0:
+            publish(root, state)
+            initial = (root / "status.html").read_text(encoding="utf-8")
+            assert "Initial (0)" in initial and "No repair attempts recorded" in initial
+    item.update(status="accepted", attempts=2)
+    publish(root, state)
+    dashboard = (root / "status.html").read_text(encoding="utf-8")
+    assert "Pilot iterations" in dashboard
+    assert "cppcheck-misra: failed verification → passed" in dashboard
+    assert 'attempt_001/output.json">Attempt JSON</a>' in dashboard
+    assert "Repair 1: C/header diff" in dashboard
+    assert "-int f(void) { return 0 &lt; 1; }" in dashboard
+    assert "+int f(void) { return 1 &lt; 1; }" in dashboard
+    assert "No repair attempts recorded" not in dashboard
+
+
 @pytest.mark.skipif(os.name != "posix", reason="VDI worker uses POSIX locking")
 def test_resume_never_reissues_an_interrupted_model_request(tmp_path, cases, monkeypatch):
     root = tmp_path / "pilot"

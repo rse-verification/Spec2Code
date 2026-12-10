@@ -10,6 +10,7 @@ import tempfile
 import time
 from collections import Counter
 from datetime import datetime, timezone
+from difflib import unified_diff
 from pathlib import Path
 from urllib.parse import quote
 
@@ -23,6 +24,7 @@ FIELDS = (
 )
 LINK_LABELS = {
     "config": "Config", "evidence": "Output JSON", "log": "Execution log", "report": "Open Spec2Code report",
+    "attempt_evidence": "Attempt JSON",
 }
 _LOGGER = logging.getLogger(__name__)
 
@@ -124,6 +126,74 @@ def _duration(seconds):
     return f"{hours}h {minutes:02}m {seconds:02}s"
 
 
+def _pilot_iterations(root: Path, rows: list[dict]) -> str:
+    sections = []
+    for row in rows:
+        if not row["attempts"]:
+            continue
+        sample = (root / row["evidence"]).parent
+        history = []
+        diffs = []
+        previous = None
+        previous_outcomes = {}
+        for path in sorted(sample.glob("attempt_[0-9][0-9][0-9]/output.json")):
+            try:
+                # The worker may publish while the pipeline is writing this file.
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            index = int(path.parent.name.removeprefix("attempt_"))
+            label = "Initial (0)" if index == 0 else f"Repair {index}"
+            critics = data.get("critics_results", [])
+            outcomes = {
+                critic["tool"]: critic.get("outcome") or (
+                    "passed" if critic.get("success") else "failed"
+                )
+                for critic in critics
+            }
+            changes = [
+                f"{tool}: {previous_outcomes.get(tool, 'not run')} → {outcomes.get(tool, 'not run')}"
+                for tool in dict.fromkeys((*previous_outcomes, *outcomes))
+                if previous_outcomes.get(tool) != outcomes.get(tool)
+            ]
+            verdict = data.get("critics_outcome") or ("passed" if data.get("critics_success") else "not accepted")
+            history.append({
+                "iteration": label,
+                "verdict": data.get("error") or verdict.replace("_", " "),
+                "critics": "; ".join(f"{key}: {value.replace('_', ' ')}" for key, value in outcomes.items()),
+                "change": ("; ".join(changes).replace("_", " ") or "No critic verdict changed") if previous else "Baseline",
+                "findings": sum(len(critic.get("findings") or []) for critic in critics) if critics else None,
+                "model_s": round(data["llm_invocation_elapsed_s"], 2) if "llm_invocation_elapsed_s" in data else None,
+                "elapsed_s": round(data["total_elapsed_time_attempt"], 2) if "total_elapsed_time_attempt" in data else None,
+                "attempt_evidence": path.relative_to(root).as_posix(),
+            })
+            if previous:
+                source_changes = []
+                for key, name in (("code", "C source"), ("generated_header", "Header")):
+                    old, new = previous.get(key), data.get(key)
+                    if not isinstance(old, str) or not isinstance(new, str):
+                        continue
+                    delta = "\n".join(unified_diff(
+                        old.splitlines(), new.splitlines(), fromfile=f"Previous {name}",
+                        tofile=f"Current {name}", lineterm="",
+                    ))
+                    if delta:
+                        source_changes.append(delta)
+                if source_changes:
+                    diff_text = html.escape("\n".join(source_changes))
+                    diffs.append(f"<details><summary>{label}: C/header diff</summary><pre>{diff_text}</pre></details>")
+            previous = data
+            previous_outcomes = outcomes
+        name = html.escape(f"{row['case']} · {row['model']} · sample {row['sample']}")
+        if history:
+            table = _table(tuple(history[0]), history)
+            note = "<p>No repair attempts recorded for this trajectory.</p>" if len(history) == 1 and row["status"] in TERMINAL else ""
+            sections.append(f"<h3>{name}</h3>{table}{note}{''.join(diffs)}")
+        else:
+            sections.append(f"<h3>{name}</h3><p>No completed iteration evidence yet.</p>")
+    return "<h2>Pilot iterations</h2>" + ("".join(sections) or "<p>No pilot iterations recorded yet.</p>")
+
+
 def publish(root: Path, state: dict) -> None:
     atomic_json(root / "state.json", state)
     overview, pairs, rows = progress(state, root=root)
@@ -131,14 +201,19 @@ def publish(root: Path, state: dict) -> None:
     run = html.escape(overview["run"])
     current = [row for row in rows if row["status"] == "running"]
     phase = f"<h2>Currently running</h2>{_table(FIELDS, current)}" if current else ""
+    iterations = _pilot_iterations(root, rows) if state["mode"] == "pilot" else ""
     _publish_view(root / "status.html", f"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta http-equiv="refresh" content="10">
+<html lang="en"><meta charset="utf-8">
 <title>{run} — Spec2Code experiment</title>
+<script>
+setInterval(() => {{ if (!document.querySelector("details[open]")) location.reload(); }}, 10000);
+</script>
 <style>
 body{{font:16px system-ui;margin:2rem;color:#17233c;background:#f7f9fc}}
 table{{border-collapse:collapse;background:white;font-size:.88rem;margin-bottom:1.5rem}}
 th,td{{border:1px solid #ccd4e0;padding:.4rem .55rem;text-align:left}}th{{background:#e8eef8}}
 .scroll{{overflow-x:auto}} h1,h2{{margin:1rem 0 .4rem}} a{{color:#1654ab}}
+pre{{overflow:auto;max-height:24rem;background:white;padding:.75rem}} summary{{cursor:pointer}}
 </style>
 <h1>{run}</h1>
 <p><strong>{overview['finished']} / {overview['scheduled']} trajectories finished</strong>
@@ -148,7 +223,7 @@ th,td{{border:1px solid #ccd4e0;padding:.4rem .55rem;text-align:left}}th{{backgr
 <div class="scroll">{phase}
 <h2>Overview</h2>{_table(("metric", "value"), ({"metric": key, "value": val} for key, val in overview.items()))}
 <h2>Model × case</h2>{_table(tuple(pairs[0]) if pairs else (), pairs)}
-<h2>Trajectories</h2>{_table(FIELDS, rows)}</div></html>""")
+<h2>Trajectories</h2>{_table(FIELDS, rows)}{iterations}</div></html>""")
 
 
 def _publish_view(path: Path, text: str) -> None:

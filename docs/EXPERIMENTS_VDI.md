@@ -211,6 +211,8 @@ necessary.
   refreshes every ten seconds and shows counts, elapsed wall time, active
   worker time, last update, and the running attempt/critic. If the update
   time stops advancing during a running trajectory, check the worker logs.
+- Pilot dashboards also show completed iterations, critic verdict changes,
+  timing, and expandable C/header diffs when repairs were recorded.
 - `<run>/progress.csv` updates alongside the page and opens in Excel.
 - `python -m spec2code.cli.experiment workbook <run>` takes a timestamped
   snapshot under `<run>/reports/`. It has **Overview**, **Model x case**,
