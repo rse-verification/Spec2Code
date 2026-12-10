@@ -205,6 +205,7 @@ def process_llm_generated_code(
     if debug:
         base_context["debug"] = True
     base_context.update(dict(getattr(settings, "critic_context", {}) or {}))
+    base_context["generated_c_path"] = raw_c
     base_context["generated_header_path"] = raw_h
 
     critic_targets = dict(settings.critic_targets or {})

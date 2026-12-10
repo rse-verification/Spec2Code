@@ -329,3 +329,26 @@ def test_framac_verdict_requires_process_success_and_valid_proof_evidence(tmp_pa
     assert result["success"] is (outcome == "passed")
     assert result["repairable"] is (outcome in {"failed_verification", "timed_out"})
     assert result["metrics"]["native"]["exit_code"] == code
+
+
+@pytest.mark.parametrize(("file", "code", "repairable"), [
+    ("candidate.h", 1, True),
+    ("trusted.h", 1, False),
+    ("candidate.h", -11, False),
+])
+def test_wp_identifies_binding_errors_in_generated_headers_without_masking_tool_failures(
+    tmp_path, monkeypatch, file, code, repairable
+):
+    source = _make_c_file(tmp_path)
+    output = (
+        f"[kernel:annot-error] {file}:16: Failure:\n"
+        "  unbound logic variable missing_state.\n"
+        "[kernel] Frama-C aborted: invalid user input.\n"
+    )
+    monkeypatch.setattr(critics_framac_wp, "run_command", lambda *a, **kw: (output, "", True, code, {}))
+    result = critics_framac_wp.FramaCWPCritic([], 2).run({
+        "c_file_path": str(source),
+        "context": {"generated_header_path": str(source.parent / "candidate.h")},
+    })
+    assert result["repairable"] is repairable
+    assert result["outcome"] == ("failed_verification" if repairable else "tool_error")

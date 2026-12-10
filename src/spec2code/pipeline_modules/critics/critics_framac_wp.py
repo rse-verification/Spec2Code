@@ -146,6 +146,7 @@ class FramaCWPCritic:
             raw_output,
             c_file_path,
             frama_c_command,
+            context=ctx,
             native_extra={
                 "exit_code": _exit_code,
                 "completed": completed,
@@ -207,15 +208,22 @@ class FramaCWPCritic:
         command: str,
         *,
         native_extra: Optional[Dict[str, Any]] = None,
+        context: Optional[Dict[str, Any]] = None,
     ) -> CriticResult:
         native_base: Dict[str, Any] = {"command": command}
         if native_extra:
             native_base.update(native_extra)
-        # A successful-looking summary cannot override a failed/missing process
-        # exit status. Source syntax errors are the one repairable failure here.
+        # A successful-looking summary cannot override a failed/missing process exit status.
         syntax_error = "syntax error" in output.lower()
         if "exit_code" in native_base and native_base["exit_code"] != 0:
             outcome = command_failure_outcome(native_base["exit_code"], output)
+            if native_base["exit_code"] == 1 and outcome == "tool_error":
+                findings = self._candidate_binding_errors(output, c_file_path, context or {})
+                if findings:
+                    return self._result(
+                        success=False, outcome="failed_verification", proved=0, total=0,
+                        summary=findings[0]["message"], raw_output=output, findings=findings, native=native_base,
+                    )
             if not syntax_error or outcome == "skipped":
                 proved, total = self._extract_verified_goals(output)
                 return self._result(
@@ -317,6 +325,42 @@ class FramaCWPCritic:
             findings=findings,
             native=native_base,
         )
+
+    def _candidate_binding_errors(self, output: str, c_file_path: str, context: Dict[str, Any]) -> List[Finding]:
+        if not re.search(r"(?m)^\[kernel\] Frama-C aborted: invalid user input\.\s*$", output):
+            return []
+
+        workdir = os.path.dirname(os.path.abspath(c_file_path))
+        generated_paths = {
+            os.path.normcase(os.path.realpath(context[key]))
+            for key in ("generated_c_path", "generated_header_path")
+            if context.get(key)
+        }
+        compiler_errors = [
+            finding.get("message", "") for finding in context.get("compile_findings", [])
+            if finding.get("severity") == "error"
+        ]
+        findings: List[Finding] = []
+        for match in re.finditer(
+            r"(?m)^\[kernel:annot-error\]\s+(.+?):(\d+)(?::\d+)?:\s+Failure:\s+"
+            r"unbound logic variable ([A-Za-z_]\w*)\b", output
+        ):
+            file, line, symbol = match.groups()
+            diagnostic_path = os.path.normcase(os.path.realpath(os.path.join(workdir, file)))
+            # A supplied contract can also contain a typo; attribute its error to
+            # the candidate only when compilation independently reports the same symbol.
+            if diagnostic_path not in generated_paths and not any(
+                re.search(rf"error:\s+['‘`]{re.escape(symbol)}['’`]\s+undeclared\b", message)
+                for message in compiler_errors
+            ):
+                continue
+            findings.append({
+                "tool": self.name, "severity": "error",
+                "message": f"Frama-C could not bind '{symbol}' referenced by ACSL.",
+                "location": {"file": file, "line": int(line)},
+                "rule": "unbound_logic_variable",
+            })
+        return findings
 
     def _extract_unproved_details(self, output: str, c_file_path: str) -> List[Finding]:
         """Keep individual failed/unknown obligations, including failed smoke tests."""

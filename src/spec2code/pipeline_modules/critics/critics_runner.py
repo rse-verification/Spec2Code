@@ -174,6 +174,12 @@ def run_critics_on_artifacts(
             "timeout": critic_timeout,
             "context": {**dict(ctx_base), **n_cfg},
         }
+        if name == "framac-wp":
+            inp["context"]["compile_findings"] = next(
+                (r["findings"] for r in results
+                 if r["tool"] == "compile" and r["outcome"] == "failed_verification"),
+                [],
+            )
 
         if name in {"test-execution", "valgrind"} and compile_succeeded is False:
             msg = "Compilation failed; compiled executable is unavailable."

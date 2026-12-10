@@ -461,6 +461,70 @@ def test_one_repair_retries_completed_wp_goal_timeouts_with_full_feedback(tmp_pa
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("compiler_symbol", ["cruise_speed", "unrelated_symbol"])
+def test_wp_binding_error_allows_repair_when_compiler_confirms_same_symbol(tmp_path, monkeypatch, compiler_symbol):
+    cfg = _make_cfg(tmp_path)
+    cfg.max_generation_iterations = 2
+    cfg.critics = ["compile", "test-execution", "framac-wp"]
+    Path(cfg.critic_options["framac-wp"]["verification_header_template_path"]).write_text(
+        '#include "shutdown_algorithm.c"\n', encoding="utf-8"
+    )
+    prompts = []
+    responses = iter(("cruise_target_speed", "cruise_speed"))
+
+    def prompt(text, **kwargs):
+        prompts.append(text)
+        name = next(responses)
+        return SimpleNamespace(text=lambda: f"BEGIN_C\nstatic float {name};\nEND_C\nBEGIN_H\nvoid step(void);\nEND_H")
+
+    def compile_candidate(inp):
+        if len(prompts) == 2:
+            return {"success": True, "score": 1.0}
+        return {
+            "success": False, "score": 0.0, "summary": "Compilation failed.",
+            "findings": [{"severity": "error", "message": f"unit_tests.c:114:40: error: '{compiler_symbol}' undeclared"}],
+        }
+
+    def wp_command(*args, **kwargs):
+        if len(prompts) == 2:
+            return "[wp] Proved goals: 2 / 2\n", "", True, 0, {}
+        return (
+            "[kernel:annot-error] cruise_control_contracts.h:69: Failure:\n"
+            "  unbound logic variable cruise_speed. Ignoring specification of function cruise_control_init\n"
+            "[kernel] User Error: warning annot-error treated as fatal error.\n"
+            "[kernel] Frama-C aborted: invalid user input.\n",
+            "", True, 1, {},
+        )
+
+    monkeypatch.setattr(critics_framac_wp, "run_command", wp_command)
+    cfg.critics_instances = [
+        SimpleNamespace(name="compile", run=compile_candidate),
+        SimpleNamespace(name="test-execution", run=lambda inp: {"success": True, "score": 1.0}),
+        critics_framac_wp.FramaCWPCritic(solvers=["Alt-Ergo"], wp_timeout=2),
+    ]
+    runtime = SimpleNamespace(llms_available={cfg.llms_used[0]: SimpleNamespace(prompt=prompt)})
+
+    repair_expected = compiler_symbol == "cruise_speed"
+    assert pipeline_executor.execute_pipeline_prepared(cfg, runtime=runtime) is repair_expected
+    sample = Path(cfg.output_folder) / cfg.llms_used[0] / "sample_000"
+    final = json.loads((sample / "output.json").read_text())
+    assert len(prompts) == final["generation_attempt_count"] == (2 if repair_expected else 1)
+    first = json.loads((sample / "attempt_000/output.json").read_text())
+    compile_result, tests, wp = first["critics_results"]
+    assert compile_result["outcome"] == "failed_verification"
+    assert tests["reason"] == "dependency_failed"
+    assert wp["repairable"] is repair_expected
+    if repair_expected:
+        assert wp["outcome"] == "failed_verification"
+        assert wp["findings"][0]["location"] == {"file": "cruise_control_contracts.h", "line": 69}
+        assert "could not bind 'cruise_speed' referenced by ACSL" in prompts[1]
+        assert final["generation_stop_reason"] == "all_critics_passed"
+    else:
+        assert wp["outcome"] == "tool_error"
+        assert final["generation_stop_reason"] == "critic_infrastructure_failure"
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("failure", ["process_timeout", "tool_error"])
 def test_infrastructure_failure_stops_without_spending_the_repair_attempt(tmp_path, monkeypatch, failure):
     cfg = _make_cfg(tmp_path)
