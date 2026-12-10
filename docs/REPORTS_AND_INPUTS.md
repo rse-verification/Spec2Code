@@ -178,8 +178,14 @@ and a CLI `config.json` beside `output_pipeline.json`. **Run again** loads that
 snapshot into Runner. Existing older results remain readable but cannot recreate
 a missing config snapshot. **Download evidence** exports the sample itself.
 
-Offline reports embed result data and source/header text. External artifacts and
-Run again need the server; download the configuration from Execution to reuse it.
+For runs with multiple models or independent samples, use the **Model** and
+**Sample** selectors on Results. The attempt timeline shows initial generation
+and repairs for the selected sample. Existing runs can use the same selectors
+when their `output_pipeline.json` is available.
+
+Offline reports embed sample and repair evidence, including source/header text.
+External artifacts and Run again need the server; download the configuration
+from Execution to reuse it.
 The six tabs support keyboard navigation, and Overview stays graph-free on
 narrow screens too.
 

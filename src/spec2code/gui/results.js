@@ -6,6 +6,7 @@ const offline = window.location.protocol === "file:";
 document.body.classList.toggle("offline-report", offline);
 let activeData = null, critics = [], findings = [], selectedFinding = null, sourceTab = "c", sourceSequence = 0;
 let rootData = null, attempts = [], attemptIndex = 0, attemptSequence = 0;
+let samples = [], sampleIndex = 0, modelNames = [], sampleGroup = null;
 const attemptCache = new Map();
 const attemptLabel = (index) => `${index === 0 ? "Initial attempt" : `Repair attempt ${index}`}${index === attempts.length - 1 ? " · Final" : ""}`;
 function updateLocation(values) {
@@ -87,17 +88,54 @@ function download(name, data) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
   const link = document.createElement("a"); link.href = url; link.download = name; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function loadData(data) {
-  data = data?.result || data?.data?.result || data?.data || data;
-  if (!data || typeof data !== "object" || Array.isArray(data) || !("critics_results" in data || "error" in data || "code" in data)) throw new Error("Choose a sample output.json or verification result, not an aggregate pipeline file.");
-  const sameRun = rootData && rootData.generated_file_path === data.generated_file_path && rootData.exact_model_used === data.exact_model_used;
-  const requested = sameRun ? attemptIndex : Number(new URL(window.location.href).searchParams.get("attempt") ?? NaN);
+const isResult = (data) => data && typeof data === "object" && ["critics_results", "error", "code"].some((key) => key in data);
+const sampleModel = (sample) => sample.model || sample.result.exact_model_used || "Model not reported";
+function loadData(payload) {
+  const data = payload?.result || payload?.data?.result || payload?.data || payload;
+  const recorded = payload?.samples || payload?.data?.samples;
+  const available = Array.isArray(recorded) ? recorded.filter((sample) => isResult(sample?.result)) : [];
+  if (!available.length) {
+    if (!isResult(data)) throw new Error("Choose a sample output.json or verification result.");
+    available.push({ path: payload?.path, result: data });
+  }
+  samples = available;
+  modelNames = [...new Set(samples.map(sampleModel))];
+  const params = new URL(window.location.href).searchParams;
+  const group = samples.map((sample) => sample.path || sample.result.generated_file_path).join("\n");
+  const preserve = sampleGroup === null || sampleGroup === group;
+  sampleGroup = group;
+  const requested = preserve ? Number(params.get("sample") ?? NaN) : NaN;
+  const initial = samples.findLastIndex((sample) => sample.path && sample.path === payload?.path);
+  const fallback = initial >= 0 ? initial : samples.length - 1;
+  const index = samples[requested] ? requested : fallback;
+  el("sampleNavigation").hidden = samples.length < 2;
+  el("resultModelSelect").replaceChildren(...modelNames.map((name) => new Option(name, name)));
+  el("sampleCount").textContent = `${modelNames.length} ${modelNames.length === 1 ? "model" : "models"} · ${samples.length} samples`;
+  selectSample(index, preserve ? Number(params.get("attempt") ?? NaN) : NaN);
+}
+function selectSample(sample, requested = NaN) {
+  sampleIndex = sample;
+  const chosen = samples[sample];
+  const data = chosen.result;
+  const model = sampleModel(chosen);
+  el("resultModelSelect").value = model;
+  el("resultSampleSelect").replaceChildren(...samples.flatMap((entry, index) => {
+    if (sampleModel(entry) !== model) return [];
+    const config = entry.result.configuration;
+    const label = [`Sample ${Number(entry.result.sample_index ?? 0) + 1}`, config?.case_study || config?.name].filter(Boolean).join(" · ");
+    return [new Option(label, index)];
+  }));
+  el("resultSampleSelect").value = sampleIndex;
+  updateLocation({ sample: sampleIndex });
   rootData = data;
   attemptCache.clear();
   attempts = data.generation_attempts?.length ? data.generation_attempts : [data];
-  attempts = attempts.map((attempt, index) => index === attempts.length - 1 ? { ...attempt, critics_results: data.critics_results || attempt.critics_results } : attempt);
+  attempts = attempts.map((attempt, index) => {
+    const evidence = index === attempts.length - 1 ? data : chosen.history?.[index];
+    if (evidence) attemptCache.set(index, evidence);
+    return { ...attempt, critics_results: evidence?.critics_results || attempt.critics_results };
+  });
   const index = Number.isInteger(requested) && requested >= 0 && requested < attempts.length ? requested : attempts.length - 1;
-  attemptCache.set(attempts.length - 1, data);
   selectAttempt(index, false);
   hydrateFindingCounts();
 }
@@ -177,7 +215,7 @@ function renderAttempts() {
   const evaluated = (stats) => stats.critics.length ? `${stats.outcomes.passed}/${stats.critics.length}` : "Not evaluated";
   const cards = [["Final outcome", generationFailed(rootData) ? "Generation failed" : statusText(final.overall)], ["Initial → final passes", `${evaluated(first)} → ${evaluated(final)}`], ["Attempts", attempts.length], ["Total duration", seconds(duration)], ["Total findings across iterations", `${totalFindings}${completeCounts ? "" : " (partial)"}`], ["Generation failures", attempts.filter(generationFailed).length], ["Errors / warnings across attempts", `${errors} / ${warnings}${completeCounts ? "" : " (partial)"}`]];
   el("runMetricCards").innerHTML = cards.map(([name, value]) => `<div class="metric-card"><span>${escape(name)}</span><strong>${escape(value)}</strong></div>`).join("");
-  el("fullRunIdentity").textContent = [rootData.configuration?.case_study || rootData.configuration?.name, rootData.exact_model_used, `Sample ${Number(rootData.sample_index || 0) + 1}`].filter(Boolean).join(" · ");
+  el("fullRunIdentity").textContent = [rootData.configuration?.case_study || rootData.configuration?.name, sampleModel(samples[sampleIndex]), `Sample ${Number(rootData.sample_index || 0) + 1}`].filter(Boolean).join(" · ");
   el("fullRunSummary").textContent = "";
   el("attemptSelect").replaceChildren(...attempts.map((_, index) => new Option(attemptLabel(index), index)));
   el("attemptSelect").value = attemptIndex;
@@ -323,13 +361,22 @@ async function refreshResults() {
     const [run, verify] = await Promise.all(["/api/latest-result", "/api/latest-verify"].map(async (url) => { const response = await fetch(url, { cache: "no-store" }); return response.json(); }));
     const chosen = verify.ok && (!run.ok || Number(verify.mtime) >= Number(run.mtime)) ? verify : run;
     if (!chosen.ok) throw new Error("No saved result is available. Run a pipeline or open a sample JSON.");
-    loadData(chosen.data);
+    loadData(chosen);
   } catch (error) { el("runTitle").textContent = "No result available"; el("resultsSummaryText").textContent = error.message; }
 }
 el("refreshResultsBtn").onclick = refreshResults; el("refreshResultsBtn").hidden = embedded;
 el("findingCriticFilter").onchange = () => { renderCritic(); renderFindings(); el("diagnosticViewer").hidden = true; };
 el("findingSearch").oninput = renderFindings; el("findingSeverityFilter").onchange = renderFindings;
 el("artifactSelect").onchange = () => { sourceTab = el("artifactSelect").value; renderSource(); };
+el("resultModelSelect").onchange = () => {
+  const model = el("resultModelSelect").value;
+  const caseStudy = rootData.configuration?.case_study;
+  const candidates = samples.map((sample, index) => ({ sample, index })).filter(({ sample }) => sampleModel(sample) === model);
+  const sameCase = candidates.filter(({ sample }) => sample.result.configuration?.case_study === caseStudy);
+  const matching = sameCase.find(({ sample }) => sample.result.sample_index === rootData.sample_index);
+  selectSample((matching || sameCase[0] || candidates[0]).index);
+};
+el("resultSampleSelect").onchange = () => selectSample(Number(el("resultSampleSelect").value));
 el("attemptSelect").onchange = () => selectAttempt(Number(el("attemptSelect").value));
 el("previousAttempt").onclick = () => selectAttempt(attemptIndex - 1);
 el("nextAttempt").onclick = () => selectAttempt(attemptIndex + 1);

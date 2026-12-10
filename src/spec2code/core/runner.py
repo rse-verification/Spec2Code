@@ -25,7 +25,7 @@ from spec2code.pipeline_modules.config_loader import load_and_prepare_configs
 from spec2code.pipeline_modules.runtime import build_runtime
 from spec2code.pipeline_modules.verify import initialize_solvers
 from spec2code.gui.report import (
-    find_latest_sample_output,
+    pipeline_report_samples,
     render_last_run_report,
 )
 
@@ -125,7 +125,7 @@ def run_pipeline(
     logger.info("Prepared %d pipeline(s). Running...", total_pipelines)
 
     pipeline_times: list[float] = []
-    latest_output_json: str | None = None
+    samples: list[dict] = []
     all_passed = bool(prepared)
 
     for i, pipeline_cfg in enumerate(prepared, start=1):
@@ -148,11 +148,7 @@ def run_pipeline(
         pipeline_elapsed = time.perf_counter() - pipeline_start
         pipeline_times.append(pipeline_elapsed)
 
-        # track newest output.json for report generation
-        latest_output_json = (
-            find_latest_sample_output(pipeline_cfg.output_folder)
-            or latest_output_json
-        )
+        samples.extend(pipeline_report_samples(Path(pipeline_cfg.output_folder).resolve()))
 
         avg = sum(pipeline_times) / len(pipeline_times)
         remaining = avg * (total_pipelines - i)
@@ -176,10 +172,11 @@ def run_pipeline(
     # ------------------------------------------------------------
     # Generate HTML report
     # ------------------------------------------------------------
-    if latest_output_json:
+    if samples:
         render_last_run_report(
-            latest_output_json=Path(latest_output_json),
+            latest_output_json=Path(samples[-1]["path"]),
             open_in_browser=open_report,
+            samples=samples,
         )
 
     return 1 if fail_on_critic_failure and not all_passed else 0

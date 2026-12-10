@@ -31,6 +31,7 @@ from spec2code.pipeline_modules.critics.critics_registry import (
 from spec2code.pipeline_modules.critics.critics_runner import build_critics_from_names, run_critics_on_artifacts
 from spec2code.gui.settings_store import SettingsStore
 from spec2code.gui import configurations
+from spec2code.gui.report import pipeline_report_samples
 from spec2code.workspace import WorkspacePaths, discover_project, validate_project_id, is_discovery_directory
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -212,8 +213,8 @@ def _latest_pipeline_result() -> dict[str, Any] | None:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             if _is_sample_result(data):
-                candidates.append({"ok": True, "path": _display_path(path),
-                                   "mtime": path.stat().st_mtime, "data": data})
+                candidates.append({"ok": True, "path": path,
+                                    "mtime": path.stat().st_mtime, "data": data})
         except (OSError, ValueError):
             continue
 
@@ -225,11 +226,22 @@ def _latest_pipeline_result() -> dict[str, Any] | None:
             if isinstance(snapshot, dict) and _is_sample_result(snapshot.get("data")):
                 mtime = snapshot.get("mtime")
                 if isinstance(mtime, (int, float)) and 0 <= mtime < float("inf"):
-                    candidates.append({"ok": True, "path": _display_path(Path(str(snapshot.get("path", "")))),
-                                       "mtime": mtime, "data": snapshot["data"]})
+                    candidate = {"ok": True, "path": Path(str(snapshot.get("path", ""))),
+                                 "mtime": mtime, "data": snapshot["data"]}
+                    if isinstance(snapshot.get("samples"), list) and snapshot["samples"]:
+                        candidate["samples"] = snapshot["samples"]
+                    candidates.append(candidate)
         except (OSError, ValueError):
             continue
-    return max(candidates, key=lambda item: item["mtime"], default=None)
+    latest = max(candidates, key=lambda item: (item["mtime"], "samples" in item), default=None)
+    if latest is not None:
+        path = latest["path"]
+        if "samples" not in latest and path.parent.name.startswith("sample_"):
+            samples = pipeline_report_samples(path.parents[2], anchor=(path, latest["data"]))
+            if samples:
+                latest["samples"] = samples
+        latest["path"] = _display_path(path)
+    return latest
 
 
 def _latest_verify_report_path() -> Path:

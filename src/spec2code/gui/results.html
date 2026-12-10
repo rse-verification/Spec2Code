@@ -8,6 +8,11 @@
   <main class="workspace focused-results">
     <div hidden><p id="runIdentity"></p><span id="runTitle"></span></div>
     <p id="resultsSummaryText" class="muted-note" role="status"></p>
+    <div id="sampleNavigation" class="finding-controls" hidden>
+      <label>Model <select id="resultModelSelect"></select></label>
+      <label>Sample <select id="resultSampleSelect"></select></label>
+      <span id="sampleCount" class="hint"></span>
+    </div>
     <section id="generationFailureNotice" class="panel generation-failure" role="alert" hidden></section>
     <nav class="run-page-navigation" aria-label="Run and attempt pages"><button id="runOverviewBtn" type="button" aria-pressed="true">Run overview</button><div id="attemptProgress" class="attempt-progress"></div></nav>
     <p id="attemptNotice" class="hint" role="status"></p>

@@ -10,34 +10,66 @@ import time
 import webbrowser
 from pathlib import Path
 
+from spec2code.core.pipeline_executor import _llm_output_dir_name
 from spec2code.workspace import WorkspacePaths
 
 logger = logging.getLogger(__name__)
 
 
-def find_latest_sample_output(output_root: str) -> str | None:
-    latest_path = None
-    latest_mtime = -1.0
+def _read_result(path: Path) -> dict:
+    try:
+        if not path.is_symlink():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, ValueError):
+        pass
+    return {}
 
-    for root, _, files in os.walk(output_root):
-        if "output.json" not in files:
+
+def pipeline_report_samples(output_root: Path, *, anchor: tuple[Path, dict] | None = None) -> list[dict]:
+    """Read the recorded model/sample matrix, excluding leftover files from earlier runs."""
+    pipeline = _read_result(output_root / "output_pipeline.json")
+    models = pipeline.get("llms_used")
+    if not isinstance(models, list):
+        return []
+
+    samples = []
+    for model in models:
+        if not isinstance(model, str) or not isinstance(entries := pipeline.get(model), dict):
             continue
-
-        base = os.path.basename(root)
-        if not base.startswith("sample_"):
+        model_dir = output_root / _llm_output_dir_name(model)
+        if model_dir.is_symlink():
             continue
+        for index, result in entries.items():
+            if not index.isascii() or not index.isdecimal() or len(index) > 9 or not isinstance(result, dict):
+                continue
+            sample_dir = model_dir / f"sample_{int(index):03d}"
+            if sample_dir.is_symlink():
+                continue
+            samples.append({"path": str(sample_dir / "output.json"), "model": model, "result": result})
 
-        path = os.path.join(root, "output.json")
-        try:
-            mtime = os.path.getmtime(path)
-        except OSError:
-            continue
+    # A newer, partially written run may coexist with the last completed aggregate.
+    if anchor and not any(Path(sample["path"]) == anchor[0] and sample["result"] == anchor[1] for sample in samples):
+        return []
 
-        if mtime > latest_mtime:
-            latest_mtime = mtime
-            latest_path = path
-
-    return latest_path
+    for sample in samples:
+        sample_dir = Path(sample["path"]).parent
+        history = {}
+        attempts = sample["result"].get("generation_attempts")
+        if isinstance(attempts, list):
+            for index, summary in enumerate(attempts[:-1]):
+                iteration = summary.get("generation_iteration", index) if isinstance(summary, dict) else index
+                if type(iteration) is not int or iteration < 0:
+                    continue
+                attempt_dir = sample_dir / f"attempt_{iteration:03d}"
+                if not attempt_dir.is_symlink():
+                    attempt = _read_result(attempt_dir / "output.json")
+                    if attempt:
+                        history[str(index)] = attempt
+        if history:
+            sample["history"] = history
+    return samples
 
 
 def write_last_run_html(*, index_path: Path, output_path: Path, data: dict, asset_version: str | None = None) -> None:
@@ -93,6 +125,7 @@ def render_last_run_report(
     *,
     latest_output_json: Path,
     open_in_browser: bool = False,
+    samples: list[dict] | None = None,
 ) -> None:
     gui_dir = Path(__file__).resolve().parent
     repo_root = Path(__file__).resolve().parents[3]
@@ -108,13 +141,16 @@ def render_last_run_report(
         return
 
     try:
-        with latest_output_json.open("r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = samples[-1]["result"] if samples else _read_result(latest_output_json)
+        if not data:
+            return
 
         # The live Results page must also find custom outputs outside the shared
         # output root. Write atomically so readers never see a partial snapshot.
         snapshot = {"path": str(latest_output_json.resolve()),
                     "mtime": latest_output_json.stat().st_mtime, "data": data}
+        if samples:
+            snapshot["samples"] = samples
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=reports_dir, delete=False) as f:
@@ -132,7 +168,7 @@ def render_last_run_report(
         write_last_run_html(
             index_path=index_path,
             output_path=output_path,
-            data=data,
+            data={"result": data, "samples": samples} if samples else data,
             asset_version=str(int(time.time())),
         )
 

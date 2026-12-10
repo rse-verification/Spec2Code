@@ -91,6 +91,46 @@ def test_bad_snapshot_does_not_hide_valid_sample(workspace):
     assert run_server._latest_pipeline_result()["path"] == run_server._display_path(path)
 
 
+def test_results_include_only_the_recorded_samples_and_repair_history(workspace, monkeypatch):
+    root = workspace.output / "run"
+    models = ["first", "second"]
+    pipeline = {"llms_used": models}
+    for model in models:
+        pipeline[model] = {}
+        for index in range(10):
+            data = {"code": f"{model} sample {index + 1}", "sample_index": index,
+                    "generation_attempts": [{"generation_iteration": 0}, {"generation_iteration": 1}]}
+            pipeline[model][str(index)] = data
+            path = root / model / f"sample_{index:03d}" / "output.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(data), encoding="utf-8")
+            repair = path.parent / "attempt_000"
+            repair.mkdir()
+            (repair / "output.json").write_text(json.dumps({"code": f"{model} before repair"}), encoding="utf-8")
+    (root / "output_pipeline.json").write_text(json.dumps(pipeline), encoding="utf-8")
+    sample(root / "old-config", mtime=100)
+
+    discovered = run_server._latest_pipeline_result()
+    assert len(discovered["samples"]) == 20
+    assert [entry["model"] for entry in discovered["samples"]] == ["first"] * 10 + ["second"] * 10
+    assert discovered["samples"][9]["result"]["code"] == "first sample 10"
+    assert discovered["samples"][9]["history"]["0"]["code"] == "first before repair"
+
+    monkeypatch.setattr(report.WorkspacePaths, "from_env", lambda **kwargs: workspace)
+    report.render_last_run_report(latest_output_json=path, samples=discovered["samples"])
+    html = (workspace.reports / "last-run.html").read_text(encoding="utf-8")
+    assert "first sample 10" in html and "first before repair" in html
+    assert run_server._latest_pipeline_result()["samples"] == discovered["samples"]
+
+    # Do not attach the previous aggregate to the first completed sample of a new run.
+    path.write_text(json.dumps({"code": "new execution"}), encoding="utf-8")
+    timestamp = path.stat().st_mtime + 2
+    os.utime(path, (timestamp, timestamp))
+    result = run_server._latest_pipeline_result()
+    assert result["data"]["code"] == "new execution"
+    assert "samples" not in result
+
+
 def test_latest_result_endpoint_serves_project_local_sample(workspace):
     path = sample(workspace.input / "controller/output", {"code": "project-local"})
     server = run_server.ThreadingHTTPServer(("127.0.0.1", 0), run_server._Handler)

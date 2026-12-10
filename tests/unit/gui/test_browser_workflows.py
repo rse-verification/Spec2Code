@@ -11,6 +11,43 @@ from spec2code.gui import report, run_server
 
 @pytest.mark.e2e
 @pytest.mark.skipif(os.getenv("SPEC2CODE_BROWSER_TESTS") != "1", reason="Opt-in Playwright browser test")
+def test_offline_results_browse_models_samples_and_attempts(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.sync_api")
+    monkeypatch.setenv("SPEC2CODE_OUTPUT_ROOT", str(tmp_path))
+    samples = []
+    for model in ("astra", "gpt-oss"):
+        for index in range(10):
+            path = tmp_path / model / f"sample_{index:03d}" / "output.json"
+            path.parent.mkdir(parents=True)
+            data = {
+                "sample_index": index, "code": f"{model} sample {index + 1} final",
+                "generation_attempts": [{"generation_iteration": i} for i in range(10)],
+            }
+            path.write_text(json.dumps(data), encoding="utf-8")
+            history = {str(i): {"code": f"{model} sample {index + 1} iteration {i}"} for i in range(9)}
+            samples.append({"model": model, "path": str(path), "result": data, "history": history})
+    report.render_last_run_report(latest_output_json=path, samples=samples)
+
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(channel=os.getenv("SPEC2CODE_BROWSER_CHANNEL") or None)
+        page = browser.new_page()
+        page.goto((tmp_path / "reports/last-run.html").as_uri())
+        playwright.expect(page.locator("#resultModelSelect option")).to_have_count(2)
+        playwright.expect(page.locator("#resultSampleSelect option")).to_have_count(10)
+        playwright.expect(page.locator("#attemptSelect option")).to_have_count(10)
+        page.locator("#resultModelSelect").select_option("astra")
+        page.locator("#resultSampleSelect").select_option("0")
+        page.locator('[data-attempt="0"]').click()
+        page.locator("#attemptSelect").select_option("8")
+        page.locator("#tabCode").click()
+        playwright.expect(page.locator("#sourceViewer")).to_contain_text("astra sample 1 iteration 8")
+        page.locator("#resultModelSelect").select_option("gpt-oss")
+        playwright.expect(page.locator("#sourceViewer")).to_contain_text("gpt-oss sample 1 final")
+        browser.close()
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(os.getenv("SPEC2CODE_BROWSER_TESTS") != "1", reason="Opt-in Playwright browser test")
 def test_unified_config_roundtrip_and_focused_results(tmp_path, monkeypatch):
     playwright = pytest.importorskip("playwright.sync_api")
     env = {"SPEC2CODE_WORKSPACE_ROOT": str(tmp_path / "workspace"), "SPEC2CODE_OUTPUT_ROOT": str(tmp_path / "output")}
