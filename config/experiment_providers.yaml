@@ -20,7 +20,7 @@ providers:
 models:
   astra:
     provider: openai
-    model: gpt-6-astra
+    model: gpt-6.2-astra
     max_completion_tokens: 16384
     protocol:
       api: responses

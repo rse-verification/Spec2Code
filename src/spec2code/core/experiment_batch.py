@@ -19,7 +19,7 @@ from spec2code.pipeline_modules.critics.critics_vernfr import BUNDLED_VERNFR_SCR
 
 CASES = ("cruise-control", "sgmm", "sfld", "brak")
 MODELS = {
-    "astra": "gpt-6-astra",
+    "astra": "gpt-6.2-astra",
     "fable": "claude-fable-5-2",
     "carbon": "gemini-4-carbon",
     "qwen": "Qwen/Qwen3.5-0.8B",

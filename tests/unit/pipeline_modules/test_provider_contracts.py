@@ -301,10 +301,10 @@ def test_experiment_openai_responses_uses_fixed_budget_and_no_transport_retries(
         protocol={"timeout": 600, "api": "responses", "omit_temperature": True,
                   "parameters": {"reasoning": {"effort": "medium"}}},
     )
-    result = provider.generate(model_id="gpt-6-astra", prompt="Generate C", temperature=0.7, max_completion_tokens=16384)
+    result = provider.generate(model_id="gpt-6.2-astra", prompt="Generate C", temperature=0.7, max_completion_tokens=16384)
     assert constructor[0]["timeout"] == 600
     assert constructor[0]["max_retries"] == 0
-    assert requests == [{"model": "gpt-6-astra", "input": "Generate C", "max_output_tokens": 16384, "reasoning": {"effort": "medium"}}]
+    assert requests == [{"model": "gpt-6.2-astra", "input": "Generate C", "max_output_tokens": 16384, "reasoning": {"effort": "medium"}}]
     assert "input" not in result.json()["request_parameters"]
 
 

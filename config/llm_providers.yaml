@@ -36,6 +36,16 @@ providers:
     api_key_env: OPENROUTER_API_KEY
 
 models:
+  openai/gpt-6.2-astra:
+    provider: openai_default
+    model: gpt-6.2-astra
+    max_completion_tokens: 16384
+    protocol:
+      api: responses
+      timeout: 600
+      omit_temperature: true
+      parameters:
+        reasoning: {effort: medium}
   openai/gpt-6.1-sol:
     provider: openai_default
     model: gpt-6.1-sol

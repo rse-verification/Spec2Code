@@ -194,7 +194,7 @@ def test_catalog_readiness_reports_missing_tools_and_model_ids(monkeypatch):
         calls.append(provider["api_key_env"])
         if provider["api_key_env"] == "ANTHROPIC_API_KEY":
             raise RuntimeError("Missing environment variable ANTHROPIC_API_KEY.")
-        return {"gpt-6-astra", "gemini-4-carbon", batch.MODELS["qwen"], batch.MODELS["llama"]}
+        return {"gpt-6.2-astra", "gemini-4-carbon", batch.MODELS["qwen"], batch.MODELS["llama"]}
 
     monkeypatch.setattr(experiment_models.shutil, "which", which)
     monkeypatch.setattr(experiment_models.subprocess, "run", tool)

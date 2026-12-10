@@ -80,7 +80,7 @@ experiment manifests or the provider registry.
 
 | Environment variable | Purpose |
 |---|---|
-| `OPENAI_API_KEY` | GPT-6 Astra |
+| `OPENAI_API_KEY` | GPT-6.2 Astra |
 | `ANTHROPIC_API_KEY` | Claude Fable 5.2 |
 | `GEMINI_API_KEY` | Gemini 4 Carbon |
 | `VLLM_BASE_URL` | Endpoint exposing all three exact checkpoints, including `/v1` |
