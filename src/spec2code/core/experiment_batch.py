@@ -1,4 +1,4 @@
-"""Prepare and execute the four-case experiment one durable trajectory at a time."""
+"""Prepare and execute frozen experiments one durable trajectory at a time."""
 
 import hashlib
 import json
@@ -26,6 +26,8 @@ MODELS = {
     "llama": "meta-llama/Llama-3.2-1B-Instruct",
     "gpt-oss": "openai/gpt-oss-120b",
 }
+BEDROCK_GPT_OSS = "bedrock/openai.gpt-oss-120b-1:0"
+BEDROCK_QUEUE_REGION = "eu-west-1"
 CRITICS = ("compile", "test-execution", "framac-wp", "cppcheck-misra", "vernfr-control-flow", "vernfr-data-flow")
 SOLVERS = ("alt-ergo", "cvc5", "yices", "z3")
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -110,7 +112,7 @@ def _assets(cfg: dict):
     return {path for candidate in paths for path in _files_under(Path(candidate))}
 
 
-def prepare(root: Path, cases_dir: Path, providers: Path, *, mode: str, revision: str) -> None:
+def prepare(root: Path, cases_dir: Path, providers: Path, *, mode: str, revision: str, repairs: int | None = None) -> None:
     root = root.resolve()
     if root.exists():
         raise FileExistsError(f"Choose a new run directory: {root}")
@@ -119,8 +121,12 @@ def prepare(root: Path, cases_dir: Path, providers: Path, *, mode: str, revision
     from spec2code.core.experiment_models import validate_registry
 
     validate_registry(provider_text, MODELS)
-    cases = CASES if mode == "cohort" else CASES[:1]
-    samples = 10 if mode == "cohort" else 1
+    if repairs is not None and (mode != "queue" or not 0 <= repairs <= 998):
+        raise ValueError("--repairs must be between 0 and 998 and requires queue mode.")
+    cases = CASES[:1] if mode == "pilot" else CASES
+    samples = 1 if mode == "pilot" else 10
+    max_attempts = {"pilot": 1, "cohort": 4, "queue": 1 + (5 if repairs is None else repairs)}[mode]
+    models = {"gpt-oss": BEDROCK_GPT_OSS} if mode == "queue" else MODELS
     chosen = {
         case: _case_config(cases_dir.resolve() / f"{case}.json", case, root)
         for case in cases
@@ -131,17 +137,18 @@ def prepare(root: Path, cases_dir: Path, providers: Path, *, mode: str, revision
     atomic_text(root / "frozen/providers.yaml", provider_text)
     trajectories = []
     for case, cfg in chosen.items():
-        for model in MODELS:
+        for model in models:
+            target = models[model] if mode == "queue" else model
             for sample in range(samples):
                 key = Path(case, model, f"sample-{sample:03d}")
                 pathname = Path(f"configs/{key}.json")
                 output = Path("results") / key
-                evidence = output / _llm_output_dir_name(model) / "sample_000"
+                evidence = output / _llm_output_dir_name(target) / "sample_000"
                 (root / pathname).parent.mkdir(parents=True, exist_ok=True)
                 config = {
-                    **cfg, "name": key.as_posix(), "llms_used": [model],
+                    **cfg, "name": key.as_posix(), "llms_used": [target],
                     "output_folder": str(root / output),
-                    "max_generation_iterations": 4 if mode == "cohort" else 1,
+                    "max_generation_iterations": max_attempts,
                 }
                 atomic_json(root / pathname, [config])
                 trajectories.append({
@@ -159,13 +166,18 @@ def prepare(root: Path, cases_dir: Path, providers: Path, *, mode: str, revision
     ] + _files_under(REPO_ROOT / "tools/nfrcheck/scripts")
     code.extend((REPO_ROOT / "prompts/zero-shot.txt", REPO_ROOT / "spec2code.opam"))
     hashes = {str(path): _sha(path) for path in sorted(source_assets | set(frozen) | set(code))}
+    deployment = {"model": BEDROCK_GPT_OSS, "region": BEDROCK_QUEUE_REGION} if mode == "queue" else None
+    if deployment:
+        path = root / "frozen/bedrock.json"
+        atomic_json(path, deployment)
+        hashes[str(path)] = _sha(path)
     atomic_json(root / "manifest.json", {
-        "schema": 1, "mode": mode, "revision": revision, "cases": list(cases), "models": MODELS,
-        "samples_per_pair": samples, "max_attempts": 4 if mode == "cohort" else 1, "sha256": hashes,
+        "schema": 1, "mode": mode, "revision": revision, "cases": list(cases), "models": models,
+        "samples_per_pair": samples, "max_attempts": max_attempts, "sha256": hashes,
     })
     publish(root, {
         "run_id": root.name, "mode": mode, "updated": time.time(),
-        "sessions": [], "trajectories": trajectories,
+        "sessions": [], "trajectories": trajectories, "max_attempts": max_attempts, "deployment": deployment,
     })
 
 
@@ -252,6 +264,9 @@ def _run_trajectory(root: Path, item: dict, state: dict, lock_fd: int) -> None:
         "SPEC2CODE_OUTPUT_ROOT": str(output), "PYTHONUNBUFFERED": "1",
         "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO_ROOT / "src"), os.environ.get("PYTHONPATH")])),
     }
+    if state["mode"] == "queue":
+        env["AWS_REGION"] = _read_json(root / "frozen/bedrock.json")["region"]
+        env["AWS_MAX_ATTEMPTS"] = "1"
     cmd = [sys.executable, "-m", "spec2code.cli.run_pipeline", "--no-open-report", "--config", str(root / item["config"])]
     with (root / item["log"]).open("x", encoding="utf-8", buffering=1) as log:
         try:

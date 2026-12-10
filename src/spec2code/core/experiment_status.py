@@ -126,6 +126,33 @@ def _duration(seconds):
     return f"{hours}h {minutes:02}m {seconds:02}s"
 
 
+def _queue_view(rows: list[dict], pairs: list[dict], max_attempts: int, deployment: dict) -> str:
+    groups = {"Running": [], "Upcoming": [], "Finished": []}
+    for pair in pairs:
+        case, model = pair["case"], pair["model"]
+        samples = [row for row in rows if (row["case"], row["model"]) == (case, model)]
+        counts = Counter(sample["status"] for sample in samples)
+        position = "Running" if counts["running"] else "Upcoming" if counts["queued"] else "Finished"
+        groups[position].append({
+            "case": case, "model": model, "programs": len(samples),
+            "finished": pair["finished"], "queued": counts["queued"],
+            "initial_passes": pair["initial_passes"], "accepted_after_repair": pair["passes_after_repair"],
+            "not_accepted": counts["exhausted"], "blocked": counts["blocked"],
+            "interrupted": counts["interrupted"], "requests_started": sum(sample["attempts"] for sample in samples),
+            "worker_time": _duration(sum(sample["elapsed_s"] for sample in samples)),
+        })
+
+    return (
+        f"<p><strong>{html.escape(deployment['model'])}</strong> · {html.escape(deployment['region'])}</p>"
+        f"<p>{len(rows)} programs · up to {max_attempts - 1} repairs per program "
+        f"· at most {len(rows) * max_attempts} model requests</p>"
+        "<p>Use the same run directory to resume. Completed samples are kept. "
+        "An interrupted sample is marked for review and is not automatically sent again.</p>"
+        + "".join(f"<h2>{status} configurations</h2>{_table(tuple(items[0]), items)}"
+                  for status, items in groups.items() if items)
+    )
+
+
 def _pilot_iterations(root: Path, rows: list[dict]) -> str:
     sections = []
     for row in rows:
@@ -202,6 +229,10 @@ def publish(root: Path, state: dict) -> None:
     current = [row for row in rows if row["status"] == "running"]
     phase = f"<h2>Currently running</h2>{_table(FIELDS, current)}" if current else ""
     iterations = _pilot_iterations(root, rows) if state["mode"] == "pilot" else ""
+    configurations = (
+        _queue_view(rows, pairs, state["max_attempts"], state["deployment"]) if state["mode"] == "queue"
+        else f"<h2>Model × case</h2>{_table(tuple(pairs[0]) if pairs else (), pairs)}"
+    )
     _publish_view(root / "status.html", f"""<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <title>{run} — Spec2Code experiment</title>
@@ -221,8 +252,8 @@ pre{{overflow:auto;max-height:24rem;background:white;padding:.75rem}} summary{{c
 <p>Elapsed {_duration(overview['elapsed_s'])} · Active {_duration(overview['active_s'])}
  · Last update {overview['last_update_utc']}</p><p><a href="progress.csv">Download CSV</a></p>
 <div class="scroll">{phase}
+{configurations}
 <h2>Overview</h2>{_table(("metric", "value"), ({"metric": key, "value": val} for key, val in overview.items()))}
-<h2>Model × case</h2>{_table(tuple(pairs[0]) if pairs else (), pairs)}
 <h2>Trajectories</h2>{_table(FIELDS, rows)}{iterations}</div></html>""")
 
 

@@ -61,8 +61,7 @@ def _catalog(provider: dict) -> set[str]:
     return {entry["id"].removeprefix("models/") for entry in data}
 
 
-def check_readiness(text: str, expected: dict, solvers: tuple, *, model: str | None = None) -> tuple[dict, list[str]]:
-    registry = validate_registry(text, expected)
+def _check_tools(solvers: tuple) -> tuple[dict, list[str]]:
     versions = {"python": sys.version.split()[0]}
     errors = []
     for program, args in (
@@ -108,6 +107,12 @@ def check_readiness(text: str, expected: dict, solvers: tuple, *, model: str | N
 
         if not CppcheckMisraCritic("")._find_misra_script():
             errors.append("Cppcheck's MISRA addon was not found.")
+    return versions, errors
+
+
+def check_readiness(text: str, expected: dict, solvers: tuple, *, model: str | None = None) -> tuple[dict, list[str]]:
+    registry = validate_registry(text, expected)
+    versions, errors = _check_tools(solvers)
     catalogs = {}
     selected = expected if model is None else {model: expected[model]}
     for alias, model_id in selected.items():
@@ -124,4 +129,28 @@ def check_readiness(text: str, expected: dict, solvers: tuple, *, model: str | N
                 errors.append(f"{provider_name} model catalog unavailable: {detail}")
         if catalogs[provider_name] is not None and model_id not in catalogs[provider_name]:
             errors.append(f"{provider_name} does not list the exact model {model_id}.")
+    return versions, errors
+
+
+def check_bedrock_queue(model: str, region: str, solvers: tuple) -> tuple[dict, list[str]]:
+    import boto3
+    from botocore.config import Config
+    from botocore.exceptions import BotoCoreError, ClientError
+    from spec2code.pipeline_modules.llms import _env
+
+    versions, errors = _check_tools(solvers)
+    try:
+        client = boto3.Session(profile_name=_env("AWS_PROFILE"), region_name=region).client(
+            "bedrock", config=Config(connect_timeout=10, read_timeout=10, retries={"total_max_attempts": 1})
+        )
+        availability = client.get_foundation_model_availability(modelId=model.removeprefix("bedrock/"))
+    except ClientError as exc:
+        errors.append(f"Bedrock access check for {model} in {region}: {exc.response['Error']['Code']}.")
+    except (BotoCoreError, AttributeError) as exc:
+        errors.append(f"Bedrock access check for {model} in {region}: {type(exc).__name__}. Check AWS login and SDK.")
+    else:
+        for field, expected in (("authorizationStatus", "AUTHORIZED"),
+                                ("entitlementAvailability", "AVAILABLE"), ("regionAvailability", "AVAILABLE")):
+            if availability.get(field) != expected:
+                errors.append(f"Bedrock {model} in {region}: {field}={availability.get(field, 'unknown')}.")
     return versions, errors

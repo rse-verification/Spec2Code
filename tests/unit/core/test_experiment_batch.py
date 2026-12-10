@@ -67,6 +67,39 @@ def test_offline_matrix_and_workbook(tmp_path, cases):
         _prepare(root, cases[0], "cohort")
 
 
+def test_bedrock_queue_freezes_one_model_and_summarizes_each_configuration(tmp_path, cases):
+    root = tmp_path / "queue"
+    state = _prepare(root, cases[0], "queue")
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["cases"] == list(batch.CASES)
+    assert manifest["models"] == {"gpt-oss": batch.BEDROCK_GPT_OSS}
+    assert manifest["samples_per_pair"] == 10 and manifest["max_attempts"] == 6
+    bedrock = root / "frozen/bedrock.json"
+    assert json.loads(bedrock.read_text(encoding="utf-8"))["region"] == "eu-west-1"
+    assert str(bedrock) in manifest["sha256"]
+    rows = state["trajectories"]
+    assert len(rows) == 40
+    assert {row["status"] for row in rows} == {"queued"}
+    for row in rows:
+        config, = json.loads((root / row["config"]).read_text(encoding="utf-8"))
+        assert config["llms_used"] == [batch.BEDROCK_GPT_OSS]
+        assert config["n_programs_generated"] == 1 and config["max_generation_iterations"] == 6
+        assert batch._llm_output_dir_name(batch.BEDROCK_GPT_OSS) in row["evidence"]
+
+    snapshot = (root / "status.html").read_text(encoding="utf-8")
+    assert "Upcoming configurations" in snapshot and "at most 240 model requests" in snapshot
+    for row in rows[:10]:
+        row.update(status="exhausted", attempts=6)
+    rows[0].update(status="accepted", attempts=1, initial_accepted=True, accepted_at=0)
+    rows[1].update(status="interrupted", attempts=2)
+    rows[10].update(status="running", attempts=1, phase="compile")
+    publish(root, state)
+    snapshot = (root / "status.html").read_text(encoding="utf-8")
+    assert "Running configurations" in snapshot and "Finished configurations" in snapshot
+    assert "<td>cruise-control</td><td>gpt-oss</td><td>10</td><td>10</td><td>0</td><td>1</td>" in snapshot
+    assert "is not automatically sent again" in snapshot
+
+
 def test_drift_blocks_execution(tmp_path, cases):
     root = tmp_path / "pilot"
     _prepare(root, cases[0], "pilot")
@@ -180,9 +213,10 @@ def test_resume_never_reissues_an_interrupted_model_request(tmp_path, cases, mon
 
 
 @pytest.mark.skipif(os.name != "posix", reason="VDI worker uses POSIX locking")
-def test_worker_streams_subprocess_evidence_to_the_status_files(tmp_path, cases, monkeypatch):
-    root = tmp_path / "pilot"
-    state = _prepare(root, cases[0], "pilot")
+@pytest.mark.parametrize("mode", ["pilot", "queue"])
+def test_worker_streams_subprocess_evidence_to_the_status_files(tmp_path, cases, monkeypatch, mode):
+    root = tmp_path / mode
+    state = _prepare(root, cases[0], mode)
     item = state["trajectories"][0]
     item.update(status="running", started=state["updated"])
     process = subprocess.Popen
@@ -190,6 +224,9 @@ def test_worker_streams_subprocess_evidence_to_the_status_files(tmp_path, cases,
     def fake_pipeline(cmd, **kwargs):
         assert cmd[1:4] == ["-m", "spec2code.cli.run_pipeline", "--no-open-report"]
         assert kwargs["env"]["SPEC2CODE_LLM_CONFIG"] == str(root / "frozen/providers.yaml")
+        if mode == "queue":
+            assert kwargs["env"]["AWS_REGION"] == "eu-west-1"
+            assert kwargs["env"]["AWS_MAX_ATTEMPTS"] == "1"
         script = (
             "import json, sys\n"
             "from pathlib import Path\n"

@@ -228,3 +228,18 @@ For reporting, use attempt 0 for initial acceptance/resources; use prefixes
 of the same histories for the one-, two-, and three-repair analyses. Retain
 blocked and interrupted rows in the scheduled denominator. The status workbook
 does not replace the initial-only benchmark or infer missing usage/cost.
+## Single-model Bedrock queue
+
+For a separate GPT-OSS-120B batch, prepare a run with `--mode queue --repairs 5`
+instead of `--mode cohort`. It freezes the four configured cases in order, at
+ten programs per case, and uses `bedrock/openai.gpt-oss-120b-1:0` in `eu-west-1`.
+Five repairs means at most six attempts per program, including the initial
+generation. `prepare` is offline; `check` checks the toolchain and AWS model
+access without sending a prompt.
+
+Open `<run>/status.html` for the live running, upcoming and finished case
+summaries, and per-sample evidence links. Once the inputs and Bedrock endpoint
+are approved, run `run <run> --approve-inference`. Use the same command and the
+same directory to resume. The worker keeps completed samples and continues
+queued ones; any sample interrupted mid-run is marked for review and is not
+reissued automatically. Use `workbook <run>` for an Excel snapshot.
