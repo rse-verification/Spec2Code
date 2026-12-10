@@ -19,8 +19,11 @@ STATES = ("queued", "running", "accepted", "exhausted", "blocked", "interrupted"
 FIELDS = (
     "case", "model", "sample", "status", "attempts", "phase", "elapsed_s",
     "initial_accepted", "accepted_at", "model_s", "critic_s", "stop_reason",
-    "config", "evidence", "log",
+    "config", "evidence", "log", "report",
 )
+LINK_LABELS = {
+    "config": "Config", "evidence": "Output JSON", "log": "Execution log", "report": "Open Spec2Code report",
+}
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -47,13 +50,18 @@ def utc(timestamp):
     return datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def progress(state: dict) -> tuple[dict, list[dict], list[dict]]:
+def progress(state: dict, *, root: Path | None = None) -> tuple[dict, list[dict], list[dict]]:
     rows = []
     pairs = {}
     updated = state["updated"]
     for item in state["trajectories"]:
         elapsed = (item.get("ended") or updated) - item["started"] if item.get("started") else 0
-        rows.append({**item, "elapsed_s": round(max(0, elapsed), 1)})
+        row = {**item, "elapsed_s": round(max(0, elapsed), 1)}
+        if root is not None and item.get("output") and item["status"] in TERMINAL:
+            report = Path(item["output"]) / "reports" / "last-run.html"
+            if (root / report).is_file():
+                row["report"] = report.as_posix()
+        rows.append(row)
         pair = pairs.setdefault((item["case"], item["model"]), {
             "case": item["case"], "model": item["model"], "scheduled": 0, "finished": 0,
             "initial_passes": 0, "passes_after_repair": 0, "blocked": 0, "interrupted": 0,
@@ -103,8 +111,8 @@ def _table(fields, rows):
         for field in fields:
             value = row.get(field)
             text = html.escape("" if value is None else str(value))
-            if field in {"config", "evidence", "log"} and value:
-                text = f'<a href="{quote(value)}">{field}</a>'
+            if field in LINK_LABELS and value:
+                text = f'<a href="{quote(value)}">{LINK_LABELS[field]}</a>'
             cells.append(f"<td>{text}</td>")
         body.append(f"<tr>{''.join(cells)}</tr>")
     return f"<table><thead><tr>{headings}</tr></thead><tbody>{''.join(body)}</tbody></table>"
@@ -118,7 +126,7 @@ def _duration(seconds):
 
 def publish(root: Path, state: dict) -> None:
     atomic_json(root / "state.json", state)
-    overview, pairs, rows = progress(state)
+    overview, pairs, rows = progress(state, root=root)
     _publish_view(root / "progress.csv", _csv(FIELDS, rows))
     run = html.escape(overview["run"])
     current = [row for row in rows if row["status"] == "running"]
@@ -158,7 +166,7 @@ def export_workbook(root: Path) -> Path:
         raise RuntimeError("Workbook export requires openpyxl (install requirements.txt).") from exc
 
     state = json.loads((root / "state.json").read_text(encoding="utf-8"))
-    overview, pairs, rows = progress(state)
+    overview, pairs, rows = progress(state, root=root)
     workbook = Workbook()
     workbook.remove(workbook.active)
     for title, fields, records in (
@@ -175,8 +183,10 @@ def export_workbook(root: Path) -> Path:
                 # Always render text as text, including diagnostics written by tools.
                 if isinstance(cell.value, str):
                     cell.data_type = "s"
-                if key in {"config", "evidence", "log"} and cell.value:
+                if key in LINK_LABELS and cell.value:
                     cell.hyperlink = "../" + quote(cell.value)
+                    if key == "report":
+                        cell.value = LINK_LABELS[key]
                     cell.style = "Hyperlink"
         sheet.freeze_panes = "A2"
         sheet.auto_filter.ref = sheet.dimensions

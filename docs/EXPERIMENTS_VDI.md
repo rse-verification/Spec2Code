@@ -217,8 +217,9 @@ necessary.
   and **Trajectories** tabs. Keep the workbook under the run folder for its
   relative evidence links to work. To refresh Excel, export and open a new copy.
 - Each trajectory links to its effective input config, execution log, and
-  final result. Each attempt retains the prompt, response, artifacts, and the
-  six critic outcomes where available. Request counters describe attempts the
+  final result JSON. **Open Spec2Code report** opens the trajectory's saved
+  Results page when the report is available. Each attempt retains the prompt,
+  response, artifacts, and the six critic outcomes where available. Request counters describe attempts the
   runner started, not billing receipts or confirmed provider consumption.
 
 For reporting, use attempt 0 for initial acceptance/resources; use prefixes

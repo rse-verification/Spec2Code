@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 from spec2code.cli import experiment
 from spec2code.core import experiment_batch as batch
 from spec2code.core import experiment_models
-from spec2code.core.experiment_status import export_workbook, progress
+from spec2code.core.experiment_status import export_workbook, progress, publish
 from tests.support.factories import build_config_dict, write_config, write_shutdown_case_study
 
 
@@ -74,6 +74,31 @@ def test_drift_blocks_execution(tmp_path, cases):
     cases[1].write_text("changed", encoding="utf-8")
     with pytest.raises(ValueError, match="harness.c"):
         batch.verify_frozen(root)
+
+
+def test_trajectory_links_to_its_saved_spec2code_report(tmp_path, cases):
+    root = tmp_path / "pilot"
+    state = _prepare(root, cases[0], "pilot")
+    completed, blocked, queued, *_ = state["trajectories"]
+    completed["status"] = "exhausted"
+    blocked["status"] = "blocked"
+    report_path = Path(completed["output"]) / "reports/last-run.html"
+    (root / report_path).parent.mkdir(parents=True)
+    (root / report_path).write_text("<html>Spec2Code Results</html>", encoding="utf-8")
+    publish(root, state)
+
+    dashboard = (root / "status.html").read_text(encoding="utf-8")
+    assert f'href="{report_path.as_posix()}">Open Spec2Code report</a>' in dashboard
+    for row in (blocked, queued):
+        assert f'{row["output"]}/reports/last-run.html' not in dashboard
+    workbook = load_workbook(export_workbook(root))
+    sheet = workbook["Trajectories"]
+    report_column = [cell.value for cell in sheet[1]].index("report") + 1
+    cell = sheet.cell(2, report_column)
+    assert cell.value == "Open Spec2Code report"
+    assert cell.hyperlink.target == "../" + report_path.as_posix()
+    assert sheet.cell(3, report_column).hyperlink is None
+    workbook.close()
 
 
 @pytest.mark.skipif(os.name != "posix", reason="VDI worker uses POSIX locking")
