@@ -170,8 +170,10 @@ Missing measurements remain unknown rather than being treated as zero.
 Execution shows repair/attempt figures only when multiple attempts
 exist. Useful figures still support SVG downloads and exact-value tables.
 
-Runner's execution log supports fullscreen, auto-follow and reconnecting to the
-same job after a temporary connection loss. Reconnecting does not start another run.
+Runner's execution log shows critic progress and summarizes test cases. Turn on
+**Full log** to see all captured output. The log also supports fullscreen,
+auto-follow and reconnecting to the same job after a temporary connection loss.
+Reconnecting does not start another run.
 
 New generation runs retain an effective `configuration` snapshot in each result
 and a CLI `config.json` beside `output_pipeline.json`. **Run again** loads that

@@ -254,6 +254,53 @@ el("applyProjectBtn").onclick = action(async () => { const project = projects.fi
 window.Spec2CodeProjectImport({ status, onImport: async (project) => { await loadProjects(project.id); await useProject(project); } });
 
 const pendingRunKey = "spec2code.pendingRun";
+let latestRunStatus = null;
+
+function compactRunOutput(stdout) {
+  const lines = [];
+  let critic = null, passedTests = 0, failedTests = [];
+  function summarizeTests() {
+    const total = passedTests + failedTests.length;
+    if (!total) return;
+    const names = failedTests.slice(0, 3).join(", ");
+    const more = failedTests.length > 3 ? ` (+${failedTests.length - 3} more)` : "";
+    lines.push(`[test-execution] ${passedTests}/${total} reported cases passed.${names ? ` Failed: ${names}${more}.` : ""}`);
+    passedTests = 0;
+    failedTests = [];
+  }
+
+  for (const line of (stdout || "").split(/\r?\n/)) {
+    const start = line.match(/^\[critics\] \d+\/\d+ start: (\S+)/);
+    if (start || /^\[critics\] \d+\/\d+ done: /.test(line)) {
+      summarizeTests();
+      critic = start?.[1] || null;
+      lines.push(line);
+    } else if (critic === "test-execution" && line.startsWith("{")) {
+      try {
+        const test = JSON.parse(line);
+        if (test.passed === true) passedTests++;
+        if (test.passed === false) failedTests.push(typeof test.name === "string" ? test.name : "Unnamed case");
+      } catch (_) { /* Partial or unstructured output remains in the full log. */ }
+    } else if (!critic || /^\[framac-wp\] /.test(line)) {
+      lines.push(line);
+    }
+  }
+  summarizeTests();
+  return lines.join("\n").trimEnd();
+}
+
+function renderRunLog() {
+  if (!latestRunStatus) return;
+  const { stdout, stderr } = latestRunStatus;
+  const full = el("showFullRunLog").checked;
+  const routineInfo = /^\[\d{2}:\d{2}:\d{2}\] INFO\b/;
+  const errors = full ? stderr : (stderr || "").split(/\r?\n/).filter((line) => !routineInfo.test(line)).join("\n").trim();
+  el("logBox").textContent = [full ? stdout : compactRunOutput(stdout), errors].filter(Boolean).join("\n\n") || "Running…";
+  if (el("followLog")?.checked) el("executionLog").scrollTop = el("executionLog").scrollHeight;
+}
+
+el("showFullRunLog").onchange = renderRunLog;
+
 async function monitorRun(job) {
   let failures = 0;
   setRunnerTab("execution");
@@ -274,8 +321,8 @@ async function monitorRun(job) {
       continue;
     }
     failures = 0;
-    el("logBox").textContent = [state.stdout, state.stderr].filter(Boolean).join("\n\n") || "Running…";
-    if (el("followLog")?.checked) el("executionLog").scrollTop = el("executionLog").scrollHeight;
+    latestRunStatus = state;
+    renderRunLog();
     if (state.done) {
       sessionStorage.removeItem(pendingRunKey);
       status(Number(state.returncode) === 0 ? "Run completed. Open results to inspect verification." : state.error || `Run failed (exit ${state.returncode}).`, Number(state.returncode) === 0);
@@ -299,6 +346,7 @@ el("runBtn").onclick = action(async () => {
       const missing = cfg.llms_used.filter((name) => !available.has(name));
       if (missing.length) throw new Error(`Unavailable models: ${missing.join(", ")}. Configure their provider or remove them.`);
     }
+    latestRunStatus = null;
     el("reportLink").classList.add("hidden"); setRunnerTab("execution"); el("logBox").textContent = "Starting pipeline…"; status("Running…");
     const job = await api.json("/api/run-custom-start", { config_json: JSON.stringify(selected), base_dir: baseDir });
     sessionStorage.setItem(pendingRunKey, JSON.stringify(job));

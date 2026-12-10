@@ -120,7 +120,7 @@
     <details class="panel editor-details" id="rawConfigSection"><summary>Advanced configuration · JSON</summary><p class="hint">All run definitions. Apply edits to update the form; unsupported options are retained.</p><textarea id="configJson" rows="16" spellcheck="false"></textarea><button id="applyJsonBtn" type="button">Apply JSON</button></details>
     </div>
     <section id="executionPanel" class="execution-log-panel" role="tabpanel" aria-labelledby="executionTab" hidden>
-      <div class="execution-log-toolbar"><h2>Execution log</h2><span id="executionStatus" role="status" aria-live="polite">No run started.</span><label><input id="followLog" type="checkbox" checked /> Follow log</label><a id="reportLink" href="/results" class="hidden">Open results</a><button id="expandLogBtn" type="button" class="ghost-btn">Full screen</button></div>
+      <div class="execution-log-toolbar"><h2>Execution log</h2><span id="executionStatus" role="status" aria-live="polite">No run started.</span><label><input id="followLog" type="checkbox" checked /> Follow log</label><label><input id="showFullRunLog" type="checkbox" /> Full log</label><a id="reportLink" href="/results" class="hidden">Open results</a><button id="expandLogBtn" type="button" class="ghost-btn">Full screen</button></div>
       <div id="executionLog" class="execution-log-console"><pre id="logBox" tabindex="0" aria-label="Pipeline execution log">No run started.</pre></div>
     </section>
   </main>

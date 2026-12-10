@@ -11,6 +11,7 @@ function harness(responses) {
   const calls = [], messages = [], removed = [];
   const nodes = {
     executionLog: {},
+    showFullRunLog: { checked: false },
     logBox: { textContent: "Previous log" },
     reportLink: { classList: { remove() {} } },
   };
@@ -58,4 +59,32 @@ test("an unknown job is not retried or restarted", async () => {
   await assert.rejects(vm.runInContext('monitorRun({run_id: "lost"})', h.context), /server may have restarted/);
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.removed, ["spec2code.pendingRun"]);
+});
+
+test("compact execution log summarizes tests and retains raw logs on demand", async () => {
+  const stdout = [
+    "[program 1/1] attempt 1/4",
+    "[critics] 2/6 start: test-execution",
+    '{"name":"starting","passed":true,"actual":0}',
+    '{"name":"reset_integral","passed":false,"actual":5}',
+    "[critics] 2/6 done: test-execution failed_verification (1s)",
+    "[critics] 3/6 start: framac-wp",
+    "[framac-wp] 199 of 204 goals proved.",
+    "[critics] 3/6 done: framac-wp timed_out (3m06s)",
+    "[critics] 5/6 start: vernfr-control-flow",
+    "[nfr] Running onlyEntryPointsDeclaredChecker",
+    "[critics] 5/6 done: vernfr-control-flow passed (1s)",
+    "[program 1/1] attempt 2/4",
+  ].join("\n");
+  const stderr = "[13:34:28] INFO Starting pipeline run\n[13:34:29] WARNING Example warning";
+  const h = harness([{ stdout, stderr, done: true, returncode: 0 }]);
+  await vm.runInContext('monitorRun({run_id: "compact"})', h.context);
+  assert.match(h.nodes.logBox.textContent, /1\/2 reported cases passed\. Failed: reset_integral/);
+  assert.match(h.nodes.logBox.textContent, /199 of 204 goals proved/);
+  assert.match(h.nodes.logBox.textContent, /attempt 2\/4/);
+  assert.match(h.nodes.logBox.textContent, /Example warning/);
+  assert.doesNotMatch(h.nodes.logBox.textContent, /"actual"|onlyEntryPointsDeclaredChecker|INFO Starting/);
+  h.nodes.showFullRunLog.checked = true;
+  h.nodes.showFullRunLog.onchange();
+  assert.equal(h.nodes.logBox.textContent, `${stdout}\n\n${stderr}`);
 });
