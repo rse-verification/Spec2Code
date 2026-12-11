@@ -172,6 +172,24 @@ def test_bedrock_access_error_preserved_without_invoke_fallback():
         provider.generate(model_id="anthropic.claude", prompt="code", temperature=0.7)
 
 
+@pytest.mark.parametrize("response", [None, object(), {"Error": None}])
+def test_bedrock_preserves_errors_without_structured_response(response):
+    original = TimeoutError("Bedrock connection timed out")
+    original.response = response
+    calls = []
+
+    def converse(**kwargs):
+        calls.append(kwargs)
+        raise original
+
+    provider = llms.BedrockProvider.__new__(llms.BedrockProvider)
+    provider._client = SimpleNamespace(converse=converse)
+    with pytest.raises(TimeoutError) as raised:
+        provider.generate(model_id="openai.gpt-oss-120b-1:0", prompt="code", temperature=0.7)
+    assert raised.value is original
+    assert len(calls) == 1
+
+
 def test_bedrock_retries_deprecated_temperature_once_and_caches_capability():
     class DeprecatedTemperature(Exception):
         response = {

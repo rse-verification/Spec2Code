@@ -10,6 +10,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
@@ -110,9 +111,16 @@ def _request_with_optional_temperature(create: Any, kwargs: Dict[str, Any]) -> A
         return create(**without_temperature)
 
 
+def _bedrock_error(exc: Exception) -> Mapping[str, Any]:
+    # Transport and credential errors may carry no parsed AWS response.
+    response = getattr(exc, "response", None)
+    error = response.get("Error") if isinstance(response, Mapping) else None
+    return error if isinstance(error, Mapping) else {}
+
+
 def _bedrock_rejects_parameter(exc: Exception, parameter: str) -> bool:
     """Recognize only Bedrock validation errors about an inference field."""
-    error = getattr(exc, "response", {}).get("Error", {})
+    error = _bedrock_error(exc)
     if error.get("Code") != "ValidationException":
         return False
     message = str(error.get("Message") or exc).lower()
@@ -203,7 +211,7 @@ class BedrockProvider:
                 if isinstance(item, dict) and "text" in item:
                     parts.append(str(item.get("text", "")))
         except Exception as converse_exc:
-            error = getattr(converse_exc, "response", {}).get("Error", {})
+            error = _bedrock_error(converse_exc)
             # Authentication, throttling and inference-profile errors must not be
             # retried with an unrelated native payload (which hides the real error).
             unsupported_api = error.get("Code") in {"UnknownOperationException", "NotImplementedException"} or (
