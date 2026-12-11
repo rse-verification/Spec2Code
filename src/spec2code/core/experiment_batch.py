@@ -33,6 +33,7 @@ SOLVERS = ("alt-ergo", "cvc5", "yices", "z3")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _REQUEST = re.compile(r"^(?:\[\d\d:\d\d:\d\d\] )? *\[program \d+/\d+\] attempt (\d+)/\d+ \| prompt ->")
 _CRITIC = re.compile(r"^\[critics\] \d+/\d+ start: ([\w-]+)")
+_AWS_SSO_EXPIRED = "botocore.exceptions.TokenRetrievalError: Error when retrieving token from sso: Token has expired"
 
 
 def _read_json(path: Path):
@@ -290,6 +291,7 @@ def _run_trajectory(root: Path, item: dict, state: dict, lock_fd: int) -> None:
 
         reader = threading.Thread(target=capture, daemon=True)
         reader.start()
+        expired_sso = False
         try:
             heartbeat = time.monotonic()
             while True:
@@ -302,6 +304,8 @@ def _run_trajectory(root: Path, item: dict, state: dict, lock_fd: int) -> None:
                 if line is None:
                     break
                 log.write(line)
+                if state["mode"] == "queue" and line.startswith(_AWS_SSO_EXPIRED):
+                    expired_sso = True
                 if _apply_log(item, line) or time.monotonic() - heartbeat >= 10:
                     _save(root, state)
                     heartbeat = time.monotonic()
@@ -317,7 +321,8 @@ def _run_trajectory(root: Path, item: dict, state: dict, lock_fd: int) -> None:
         finally:
             reader.join()
     if not _final_result(root, item):
-        item.update(status="blocked", phase="", stop_reason=f"pipeline_exit_{returncode}; inspect execution log")
+        stop_reason = "aws_sso_expired" if expired_sso else f"pipeline_exit_{returncode}; inspect execution log"
+        item.update(status="blocked", phase="", stop_reason=stop_reason)
 
 
 def run(root: Path, *, audit: dict, model: str | None = None) -> None:
@@ -361,6 +366,8 @@ def run(root: Path, *, audit: dict, model: str | None = None) -> None:
                 _run_trajectory(root, item, state, lock.fileno())
                 item["ended"] = time.time()
                 _save(root, state)
+                if item.get("stop_reason") == "aws_sso_expired":
+                    raise RuntimeError("AWS SSO expired. Renew the login and resume; unstarted programs are still queued.")
         finally:
             _recover(root, {**state, "sessions": []})
             session["ended"] = time.time()

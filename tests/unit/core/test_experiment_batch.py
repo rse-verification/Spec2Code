@@ -213,6 +213,31 @@ def test_resume_never_reissues_an_interrupted_model_request(tmp_path, cases, mon
 
 
 @pytest.mark.skipif(os.name != "posix", reason="VDI worker uses POSIX locking")
+def test_bedrock_queue_pauses_after_expired_sso(tmp_path, cases, monkeypatch):
+    root = tmp_path / "queue"
+    _prepare(root, cases[0], "queue")
+    process = subprocess.Popen
+
+    def fake_pipeline(cmd, **kwargs):
+        traceback_tail = (
+            "botocore.exceptions.TokenRetrievalError: "
+            "Error when retrieving token from sso: Token has expired and refresh failed"
+        )
+        script = f"import sys; print({traceback_tail!r}, file=sys.stderr); sys.exit(1)"
+        return process([sys.executable, "-c", script], **kwargs)
+
+    monkeypatch.setattr(batch.subprocess, "Popen", fake_pipeline)
+    with pytest.raises(RuntimeError, match="AWS SSO expired"):
+        batch.run(root, audit={})
+    state = json.loads((root / "state.json").read_text(encoding="utf-8"))
+    first, *remaining = state["trajectories"]
+    assert first["status"] == "blocked" and first["stop_reason"] == "aws_sso_expired"
+    assert all(item["status"] == "queued" for item in remaining)
+    assert "ended" in state["sessions"][0]
+    assert "finished_at" not in state
+
+
+@pytest.mark.skipif(os.name != "posix", reason="VDI worker uses POSIX locking")
 @pytest.mark.parametrize("mode", ["pilot", "queue"])
 def test_worker_streams_subprocess_evidence_to_the_status_files(tmp_path, cases, monkeypatch, mode):
     root = tmp_path / mode
