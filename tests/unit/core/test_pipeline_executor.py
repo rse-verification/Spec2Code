@@ -602,6 +602,27 @@ def test_repair_prompt_only_contains_code_verification_diagnostics():
     assert "increase process timeout" not in prompt
 
 
+def test_repair_prompt_can_bound_verbose_diagnostics_without_changing_saved_evidence():
+    raw_output = "FIRST GOAL\n" + ("→ verbose proof\n" * 10000) + "LAST GOAL"
+    attempt = {
+        "code": "int step(void) { return 0; }",
+        "generated_header": "int step(void);",
+        "critics_results": [
+            {"tool": "framac-wp", "outcome": "failed_verification", "summary": "Proof failed.", "raw_output": raw_output},
+            {"tool": "compile", "outcome": "failed_verification", "summary": "Unresolved identifier."},
+        ],
+    }
+    prompt = pipeline_executor._build_repair_prompt(
+        original_prompt="Implement step.", attempt_entry=attempt, max_diagnostic_field_bytes=2048,
+    )
+
+    assert len(prompt.encode("utf-8")) < 4096
+    for text in ("Implement step.", attempt["code"], attempt["generated_header"], "Proof failed.",
+                 "FIRST GOAL", "LAST GOAL", "diagnostic shortened", "Unresolved identifier."):
+        assert text in prompt
+    assert attempt["critics_results"][0]["raw_output"] == raw_output
+
+
 @pytest.mark.unit
 def test_format_diagnostic_payload_for_llm_handles_nested_details():
     formatted = pipeline_executor._format_diagnostic_payload_for_llm(

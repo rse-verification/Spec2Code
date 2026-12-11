@@ -112,7 +112,9 @@ def _format_diagnostic_value(value: Any, *, indent: int = 0) -> List[str]:
     return [f"{prefix}{value}"]
 
 
-def _format_diagnostic_payload_for_llm(diagnostic_payload: Dict[str, Any]) -> str:
+def _format_diagnostic_payload_for_llm(
+    diagnostic_payload: Dict[str, Any], *, max_field_bytes: int | None = None,
+) -> str:
     """
     Render critic diagnostics in a readable form for repair prompts.
     """
@@ -153,10 +155,18 @@ def _format_diagnostic_payload_for_llm(diagnostic_payload: Dict[str, Any]) -> st
 
             title = key.replace("_", " ").title()
             if isinstance(value, (dict, list)):
-                lines.append(f"{title}:")
-                lines.extend(_format_diagnostic_value(value, indent=2))
+                field = "\n".join([f"{title}:", *_format_diagnostic_value(value, indent=2)])
             else:
-                lines.append(f"{title}: {value}")
+                field = f"{title}: {value}"
+            if max_field_bytes is not None:
+                encoded = field.encode("utf-8")
+                if len(encoded) > max_field_bytes:
+                    marker = "\n[... diagnostic shortened for repair prompt ...]\n"
+                    edge = (max_field_bytes - len(marker)) // 2
+                    field = encoded[:edge].decode("utf-8", errors="ignore") + marker + encoded[-edge:].decode(
+                        "utf-8", errors="ignore"
+                    )
+            lines.append(field)
 
     return "\n".join(lines)
 
@@ -165,6 +175,7 @@ def _build_repair_prompt(
     *,
     original_prompt: str,
     attempt_entry: Dict[str, Any],
+    max_diagnostic_field_bytes: int | None = None,
 ) -> str:
     """
     Builds an repair prompt based on the original prompt and critic feedback.
@@ -256,7 +267,7 @@ def _build_repair_prompt(
     repair_prompt.extend([
         "===== Failed Verification =====",
         "",
-        _format_diagnostic_payload_for_llm(diagnostic_payload),
+        _format_diagnostic_payload_for_llm(diagnostic_payload, max_field_bytes=max_diagnostic_field_bytes),
         "",
         "===== Repair Objective =====",
         "",
@@ -577,6 +588,8 @@ def execute_pipeline_prepared(prep: PreparedConfig, *, runtime: Runtime) -> bool
                 repair_prompt = _build_repair_prompt(
                     original_prompt=filled_prompt,
                     attempt_entry=entry,
+                    # Preserve the task and candidate; verbose tool reports remain in output.json.
+                    max_diagnostic_field_bytes=2048 if llm_name == "bedrock/openai.gpt-oss-120b-1:0" else None,
                 )
 
 
