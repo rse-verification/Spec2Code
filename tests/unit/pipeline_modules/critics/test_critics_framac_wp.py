@@ -352,3 +352,27 @@ def test_wp_identifies_binding_errors_in_generated_headers_without_masking_tool_
     })
     assert result["repairable"] is repairable
     assert result["outcome"] == ("failed_verification" if repairable else "tool_error")
+
+
+@pytest.mark.parametrize(("file", "diagnostic", "repairable"), [
+    ("candidate.c", "Cannot resolve variable prev_state", True),
+    ("candidate.c", "Cannot resolve variable NULL", True),
+    ("candidate.c", "Global state was already defined at candidate.c:8", True),
+    ("provided.h", "Cannot resolve variable NULL", False),
+])
+def test_wp_identifies_c_declaration_errors_in_generated_code(tmp_path, monkeypatch, file, diagnostic, repairable):
+    wrapper = _make_c_file(tmp_path, name="verification.c")
+    output = (
+        f"[kernel] {file}:55: User Error:\n  {diagnostic}\n"
+        "[kernel] Frama-C aborted: invalid user input.\n"
+    )
+    monkeypatch.setattr(critics_framac_wp, "run_command", lambda *a, **kw: (output, "", True, 1))
+    result = critics_framac_wp.FramaCWPCritic([], 2).run({
+        "c_file_path": str(wrapper),
+        "context": {"generated_c_path": str(tmp_path / "candidate.c")},
+    })
+    assert result["repairable"] is repairable
+    assert result["outcome"] == ("failed_verification" if repairable else "tool_error")
+    if repairable:
+        assert result["findings"][0]["location"] == {"file": file, "line": 55}
+        assert diagnostic in result["summary"]

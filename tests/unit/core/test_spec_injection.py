@@ -51,3 +51,29 @@ def test_inject_module_state_constants_replaces_include_with_content():
     assert '#include "module_state_and_constants.h"' not in out
     assert "#define SHDN_X 1" in out
     assert "static int g_x = 0;" in out
+
+
+def test_module_state_injection_preserves_existing_definitions_and_adds_missing_ones():
+    header_name = "module_state_and_constants.h"
+    header = (
+        "#define PERIOD 10\n#define LIMIT 300\n"
+        "static int warning = 0;\nstatic int missing[2] = {0, 1};\n"
+    )
+    code = (
+        '#include "module_state_and_constants.h"\n'
+        '#include "extra_module_state_and_constants.h"\n'
+        "# define PERIOD (11)\n"
+        "static int  warning = 1; /* candidate's initializer */\n"
+        "void step(void) {\n    static int missing[2];\n}\n"
+    )
+    result = _inject_module_state_constants(code, header_name, header)
+
+    assert '#include "module_state_and_constants.h"' not in result
+    assert '#include "extra_module_state_and_constants.h"' in result
+    assert result.count("PERIOD") == 1
+    assert "# define PERIOD (11)" in result
+    assert result.count("warning =") == 1
+    assert "warning = 1;" in result
+    assert "#define LIMIT 300" in result
+    assert "static int missing[2] = {0, 1};" in result
+    assert _inject_module_state_constants(result, header_name, header) == result

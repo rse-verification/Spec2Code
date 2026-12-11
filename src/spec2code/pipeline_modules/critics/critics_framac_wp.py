@@ -218,7 +218,7 @@ class FramaCWPCritic:
         if "exit_code" in native_base and native_base["exit_code"] != 0:
             outcome = command_failure_outcome(native_base["exit_code"], output)
             if native_base["exit_code"] == 1 and outcome == "tool_error":
-                findings = self._candidate_binding_errors(output, c_file_path, context or {})
+                findings = self._candidate_input_errors(output, c_file_path, context or {})
                 if findings:
                     return self._result(
                         success=False, outcome="failed_verification", proved=0, total=0,
@@ -326,7 +326,7 @@ class FramaCWPCritic:
             native=native_base,
         )
 
-    def _candidate_binding_errors(self, output: str, c_file_path: str, context: Dict[str, Any]) -> List[Finding]:
+    def _candidate_input_errors(self, output: str, c_file_path: str, context: Dict[str, Any]) -> List[Finding]:
         if not re.search(r"(?m)^\[kernel\] Frama-C aborted: invalid user input\.\s*$", output):
             return []
 
@@ -341,6 +341,20 @@ class FramaCWPCritic:
             if finding.get("severity") == "error"
         ]
         findings: List[Finding] = []
+        for match in re.finditer(
+            r"(?m)^\[kernel\][ \t]+(.+?):(\d+)(?::\d+)?:[ \t]+User Error:\s+"
+            r"(Cannot resolve variable [A-Za-z_]\w*|Global [A-Za-z_]\w* was already defined at [^\r\n]+)",
+            output,
+        ):
+            file, line, message = match.groups()
+            diagnostic_path = os.path.normcase(os.path.realpath(os.path.join(workdir, file)))
+            if diagnostic_path in generated_paths:
+                findings.append({
+                    "tool": self.name, "severity": "error",
+                    "message": f"Frama-C: {message}",
+                    "location": {"file": file, "line": int(line)},
+                    "rule": "candidate_c_declaration",
+                })
         for match in re.finditer(
             r"(?m)^\[kernel:annot-error\]\s+(.+?):(\d+)(?::\d+)?:\s+Failure:\s+"
             r"unbound logic variable ([A-Za-z_]\w*)\b", output
