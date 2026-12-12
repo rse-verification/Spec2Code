@@ -15,9 +15,7 @@ OUTCOMES = ("passed", "failed_verification", "tool_error", "timed_out", "skipped
 def is_repairable(result: dict[str, Any]) -> bool:
     if result.get("outcome") == "failed_verification":
         return True
-    if (result.get("outcome") != "timed_out"
-            or result.get("tool") != "framac-wp"
-            or result.get("reason") != "proof_goal_timeout"):
+    if result.get("outcome") != "timed_out" or result.get("tool") != "framac-wp":
         return False
     metrics = result.get("metrics", {})
     if not isinstance(metrics, dict):
@@ -25,9 +23,14 @@ def is_repairable(result: dict[str, Any]) -> bool:
     native = metrics.get("native", {})
     if not isinstance(native, dict):
         return False
+    if result.get("reason") == "proof_process_timeout":
+        return (native.get("completed") is False
+                and native.get("exit_code") is None
+                and native.get("started_goals") is True)
+    if result.get("reason") != "proof_goal_timeout":
+        return False
     proved, total = metrics.get("proved_goals"), metrics.get("total_goals")
-    # Only completed, successful WP invocations with actual unproved goals may
-    # request a repair. Process timeouts, crashes and malformed output still block.
+    # A per-goal timeout requires a completed WP invocation that reported unproved goals.
     return (native.get("completed") is True
             and type(native.get("exit_code")) is int and native["exit_code"] == 0
             and native.get("timed_out_goals") is True

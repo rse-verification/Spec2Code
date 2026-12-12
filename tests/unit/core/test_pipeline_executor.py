@@ -525,8 +525,8 @@ def test_wp_binding_error_allows_repair_when_compiler_confirms_same_symbol(tmp_p
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("failure", ["process_timeout", "tool_error"])
-def test_infrastructure_failure_stops_without_spending_the_repair_attempt(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("failure", ["process_timeout", "proof_process_timeout", "tool_error"])
+def test_wp_failure_can_continue_only_with_repairable_evidence(tmp_path, monkeypatch, failure):
     cfg = _make_cfg(tmp_path)
     cfg.max_generation_iterations = 2
     cfg.critic_options = {}
@@ -538,6 +538,8 @@ def test_infrastructure_failure_stops_without_spending_the_repair_attempt(tmp_pa
         return SimpleNamespace(text=lambda: "BEGIN_C\nvoid ShutdownAlgorithm_10ms(void) {}\nEND_C\nBEGIN_H\nvoid ShutdownAlgorithm_10ms(void);\nEND_H")
 
     def wp_command(*args, **kwargs):
+        if failure == "proof_process_timeout":
+            return "[wp] 120 goals scheduled\n", "Timeout", False, None, {}
         if failure == "process_timeout":
             return "partial output", "Timeout", False, None, {}
         return "fatal error: tool crashed", "", True, 1, {}
@@ -552,10 +554,17 @@ def test_infrastructure_failure_stops_without_spending_the_repair_attempt(tmp_pa
     assert pipeline_executor.execute_pipeline_prepared(cfg, runtime=runtime) is False
     sample = Path(cfg.output_folder) / cfg.llms_used[0] / "sample_000"
     result = json.loads((sample / "output.json").read_text())
-    assert len(prompts) == result["generation_attempt_count"] == 1
-    assert result["generation_stop_reason"] == "critic_infrastructure_failure"
-    assert result["critics_blocking"] == ["framac-wp"]
-    assert not (sample / "attempt_001").exists()
+    if failure == "proof_process_timeout":
+        assert len(prompts) == result["generation_attempt_count"] == 2
+        assert result["generation_stop_reason"] == "max_generation_iterations_reached"
+        assert result["critics_blocking"] == []
+        assert "Frama-C/WP timed out during proof checking" in prompts[1]
+        assert (sample / "attempt_001").is_dir()
+    else:
+        assert len(prompts) == result["generation_attempt_count"] == 1
+        assert result["generation_stop_reason"] == "critic_infrastructure_failure"
+        assert result["critics_blocking"] == ["framac-wp"]
+        assert not (sample / "attempt_001").exists()
 
 
 @pytest.mark.unit

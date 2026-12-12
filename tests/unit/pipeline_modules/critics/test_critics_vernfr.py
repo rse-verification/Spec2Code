@@ -4,13 +4,43 @@ from pathlib import Path
 
 import pytest
 
-from spec2code.pipeline_modules.critics import critics_vernfr
+from spec2code.pipeline_modules.critics import critics_framac_wp, critics_vernfr
 
 
 def _write_file(path: Path, text: str = "x") -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     return path
+
+
+@pytest.mark.parametrize(("code", "repairable"), [
+    ('#include "contracts.h"\nstatic float speed = 0;\n', True),
+    ('static float speed = 0;\n#include "contracts.h"\n', False),
+    ('/*\n#include "contracts.h"\n*/\nstatic float speed = 0;\n', False),
+])
+def test_framac_consumers_attribute_early_contract_include_to_candidate(tmp_path, monkeypatch, code, repairable):
+    source = _write_file(tmp_path / "candidate.c", code)
+    wrapper = _write_file(tmp_path / "verification.c", '#include "candidate.c"\n')
+    contract = _write_file(tmp_path / "contracts.h", "/*@ requires speed == 0; */\n")
+    script = _write_file(tmp_path / "runner.sh", "#!/bin/bash\n")
+    diagnostics = (
+        f"[kernel:annot-error] {contract}:1: Failure:\n"
+        "  unbound logic variable speed.\n"
+        "[kernel] User Error: warning annot-error treated as fatal error.\n"
+        "[kernel] Frama-C aborted: invalid user input.\n"
+    )
+    for module in (critics_vernfr, critics_framac_wp):
+        monkeypatch.setattr(module, "run_command", lambda *args, **kwargs: (diagnostics, "", True, 1))
+    vernfr = critics_vernfr.VernfrCritic(default_script_path=str(script))
+    wp = critics_framac_wp.FramaCWPCritic([], 2)
+    context = {"generated_c_path": str(source)}
+    for critic, path in ((vernfr, source), (wp, wrapper)):
+        result = critic.run({"c_file_path": str(path), "context": context})
+        assert result["outcome"] == ("failed_verification" if repairable else "tool_error")
+        assert result["repairable"] is repairable
+        if repairable:
+            assert result["findings"][0]["location"] == {"file": str(source), "line": 1}
+            assert "before declaring 'speed'" in result["summary"]
 
 
 @pytest.mark.unit

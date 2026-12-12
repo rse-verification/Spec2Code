@@ -110,7 +110,10 @@ def test_timeout_stops_children_that_inherit_output_pipes():
     result = subprocess_creator.run_command(_python(
         "import subprocess, sys, time; "
         "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        "print('work started', flush=True); "
+        "print('tool diagnostic', file=sys.stderr, flush=True); "
         "time.sleep(30)"
     ), timeout=1, stream=False)
     assert result[2:4] == (False, None)
+    assert result[:2] == ("work started\n", "tool diagnostic\nTimeout")
     assert time.monotonic() - started < 10

@@ -111,4 +111,7 @@ def run_command(command: str | Sequence[str], timeout: int, cwd: str | None = No
         process.wait()
         stdout_thread.join()
         stderr_thread.join()
-        return "", "Timeout", False, None, {}
+        stdout = b"".join(stdout_parts).decode("utf-8", errors="replace")
+        stderr = b"".join(stderr_parts).decode("utf-8", errors="replace")
+        stderr = "\n".join(filter(None, (stderr.rstrip("\n"), "Timeout")))
+        return stdout, stderr, False, None, {}

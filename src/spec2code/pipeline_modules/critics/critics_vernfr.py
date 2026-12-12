@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from spec2code.pipeline_modules.subprocess_creator import run_command
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
+from spec2code.pipeline_modules.critics.framac_diagnostics import candidate_input_findings
 from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 
@@ -149,6 +150,11 @@ class VernfrCritic:
             result["reason"] = "interface_parse_error" if interface_crash else "tool_crash"
             result["findings"][0]["rule"] = "interface_parse_error" if interface_crash else "vernfr_tool_error"
             result["findings"][0]["location"] = {"file": interface_path or staged_interface} if interface_crash else None
+            if exit_code == 1 and not interface_crash and result["outcome"] == "tool_error":
+                findings = candidate_input_findings(self.name, raw, c_file_path, ctx)
+                if findings:
+                    result.update(outcome="failed_verification", reason="candidate_input_error",
+                                  summary=findings[0]["message"], findings=findings)
             return result
 
         # Prefer exit code if available

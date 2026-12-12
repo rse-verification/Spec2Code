@@ -358,7 +358,9 @@ def test_wp_identifies_binding_errors_in_generated_headers_without_masking_tool_
     ("candidate.c", "Cannot resolve variable prev_state", True),
     ("candidate.c", "Cannot resolve variable NULL", True),
     ("candidate.c", "Global state was already defined at candidate.c:8", True),
+    ("candidate.c", "implicit cast: cast from tS32S to tBS", True),
     ("provided.h", "Cannot resolve variable NULL", False),
+    ("provided.h", "implicit cast: cast from tS32S to tBS", False),
 ])
 def test_wp_identifies_c_declaration_errors_in_generated_code(tmp_path, monkeypatch, file, diagnostic, repairable):
     wrapper = _make_c_file(tmp_path, name="verification.c")

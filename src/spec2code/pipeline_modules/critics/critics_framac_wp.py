@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from spec2code.pipeline_modules.subprocess_creator import run_command
 from spec2code.pipeline_modules.critics.critics_interface import CriticInput, CriticResult, Finding
+from spec2code.pipeline_modules.critics.framac_diagnostics import candidate_input_findings
 from spec2code.pipeline_modules.critics.outcomes import standardized, command_failure_outcome
 
 
@@ -104,24 +105,34 @@ class FramaCWPCritic:
         # no ACSL preprocessing
 
         if not completed:
-            return self._log_result(self._result(
+            started_goals = bool(re.search(
+                r"(?m)^\[wp\][ \t]+(?:[1-9]\d* goals? scheduled\b|Computing \[[1-9]\d* goals?\.\.\.\])",
+                raw_output,
+            ))
+            message = (
+                "Frama-C/WP timed out during proof checking; some obligations were not evaluated to completion."
+                if started_goals else "Frama-C timed out."
+            )
+            result = self._result(
                 success=False,
                 outcome="timed_out",
                 proved=0,
                 total=0,
-                summary="Timeout",
+                summary=message if started_goals else "Timeout",
                 raw_output=raw_output,
                 findings=[
                     {
                         "tool": self.name,
                         "severity": "error",
-                        "message": "Frama-C timed out.",
+                        "message": message,
                         "location": {"file": c_file_path},
                         "rule": None,
                     }
                 ],
                 native={
                     "completed": False,
+                    "started_goals": started_goals,
+                    "exit_code": _exit_code,
                     "stdout": stdout_str,
                     "stderr": stderr_str,
                     "command": frama_c_command,
@@ -140,7 +151,9 @@ class FramaCWPCritic:
                     "process_sys_s": timing.get("sys"),
                     **native_extra,
                 },
-            ))
+            )
+            result["reason"] = "proof_process_timeout" if started_goals else "process_timeout"
+            return self._log_result(result)
 
         return self._log_result(self._analyze_output(
             raw_output,
@@ -218,7 +231,7 @@ class FramaCWPCritic:
         if "exit_code" in native_base and native_base["exit_code"] != 0:
             outcome = command_failure_outcome(native_base["exit_code"], output)
             if native_base["exit_code"] == 1 and outcome == "tool_error":
-                findings = self._candidate_input_errors(output, c_file_path, context or {})
+                findings = candidate_input_findings(self.name, output, c_file_path, context or {})
                 if findings:
                     return self._result(
                         success=False, outcome="failed_verification", proved=0, total=0,
@@ -325,56 +338,6 @@ class FramaCWPCritic:
             findings=findings,
             native=native_base,
         )
-
-    def _candidate_input_errors(self, output: str, c_file_path: str, context: Dict[str, Any]) -> List[Finding]:
-        if not re.search(r"(?m)^\[kernel\] Frama-C aborted: invalid user input\.\s*$", output):
-            return []
-
-        workdir = os.path.dirname(os.path.abspath(c_file_path))
-        generated_paths = {
-            os.path.normcase(os.path.realpath(context[key]))
-            for key in ("generated_c_path", "generated_header_path")
-            if context.get(key)
-        }
-        compiler_errors = [
-            finding.get("message", "") for finding in context.get("compile_findings", [])
-            if finding.get("severity") == "error"
-        ]
-        findings: List[Finding] = []
-        for match in re.finditer(
-            r"(?m)^\[kernel\][ \t]+(.+?):(\d+)(?::\d+)?:[ \t]+User Error:\s+"
-            r"(Cannot resolve variable [A-Za-z_]\w*|Global [A-Za-z_]\w* was already defined at [^\r\n]+)",
-            output,
-        ):
-            file, line, message = match.groups()
-            diagnostic_path = os.path.normcase(os.path.realpath(os.path.join(workdir, file)))
-            if diagnostic_path in generated_paths:
-                findings.append({
-                    "tool": self.name, "severity": "error",
-                    "message": f"Frama-C: {message}",
-                    "location": {"file": file, "line": int(line)},
-                    "rule": "candidate_c_declaration",
-                })
-        for match in re.finditer(
-            r"(?m)^\[kernel:annot-error\]\s+(.+?):(\d+)(?::\d+)?:\s+Failure:\s+"
-            r"unbound logic variable ([A-Za-z_]\w*)\b", output
-        ):
-            file, line, symbol = match.groups()
-            diagnostic_path = os.path.normcase(os.path.realpath(os.path.join(workdir, file)))
-            # A supplied contract can also contain a typo; attribute its error to
-            # the candidate only when compilation independently reports the same symbol.
-            if diagnostic_path not in generated_paths and not any(
-                re.search(rf"error:\s+['‘`]{re.escape(symbol)}['’`]\s+undeclared\b", message)
-                for message in compiler_errors
-            ):
-                continue
-            findings.append({
-                "tool": self.name, "severity": "error",
-                "message": f"Frama-C could not bind '{symbol}' referenced by ACSL.",
-                "location": {"file": file, "line": int(line)},
-                "rule": "unbound_logic_variable",
-            })
-        return findings
 
     def _extract_unproved_details(self, output: str, c_file_path: str) -> List[Finding]:
         """Keep individual failed/unknown obligations, including failed smoke tests."""
